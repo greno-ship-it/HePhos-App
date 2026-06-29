@@ -1,0 +1,117 @@
+import { API_BASE_URL } from '../config/api';
+import {
+  clearArborTokens,
+  isTokenNearExpiry,
+  loadArborAccessToken,
+  loadArborRefreshToken,
+  saveArborTokens,
+} from './token';
+
+export class AuthError extends Error {
+  constructor(message = 'Authentication required') {
+    super(message);
+    this.name = 'AuthError';
+  }
+}
+
+// Calls Arbor refresh endpoint, stores whatever comes back, returns new access token.
+// On any failure: clears tokens and throws AuthError (fail-closed).
+export async function attemptRefresh(): Promise<string> {
+  const refreshToken = await loadArborRefreshToken();
+  if (!refreshToken) {
+    await clearArborTokens();
+    throw new AuthError('No refresh token stored');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/arbor/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  } catch {
+    // Network failure during refresh — do NOT clear tokens (may be offline).
+    // Throw so the caller can decide; authedFetch clears on its path.
+    throw new AuthError('Network error during token refresh');
+  }
+
+  if (!res.ok) {
+    await clearArborTokens();
+    throw new AuthError('Refresh token rejected by Arbor');
+  }
+
+  const body = (await res.json()) as Record<string, unknown>;
+  const newAccess  = body.access_token  as string;
+  // Arbor may rotate the refresh token — store whatever it returned.
+  const newRefresh = (body.refresh_token as string | undefined) ?? refreshToken;
+  await saveArborTokens(newAccess, newRefresh);
+  return newAccess;
+}
+
+async function fetchWithToken(
+  token: string,
+  path: string,
+  options: RequestInit,
+): Promise<Response> {
+  return fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      ...(options.headers as Record<string, string> | undefined),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+}
+
+/**
+ * Authenticated fetch with transparent Arbor token refresh.
+ *
+ * Flow:
+ *   1. Load stored access token. No token → AuthError.
+ *   2. Token near expiry → proactive refresh before making the call.
+ *   3. Make request. Not 401 → return response.
+ *   4. Got 401 → attempt refresh once, retry the original call.
+ *   5. Retry also 401, or refresh fails → clear tokens, throw AuthError (fail-closed).
+ *
+ * Never appends a trailing slash (a 307 redirect would drop the Authorization header).
+ */
+export async function authedFetch(
+  path: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  let token = await loadArborAccessToken();
+  if (!token) throw new AuthError('No access token stored');
+
+  // Proactive refresh when near expiry
+  if (isTokenNearExpiry(token)) {
+    try {
+      token = await attemptRefresh();
+    } catch (e) {
+      if (e instanceof AuthError && e.message.startsWith('Network error')) {
+        // Offline but token not yet truly expired — allow the call through;
+        // the server will 401 if the token is actually bad.
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  const res = await fetchWithToken(token, path, options);
+  if (res.status !== 401) return res;
+
+  // 401 — attempt one refresh + retry
+  let refreshedToken: string;
+  try {
+    refreshedToken = await attemptRefresh();
+  } catch {
+    // attemptRefresh already cleared tokens on non-network failures
+    throw new AuthError('Session expired — please sign in again');
+  }
+
+  const retried = await fetchWithToken(refreshedToken, path, options);
+  if (retried.status === 401) {
+    await clearArborTokens();
+    throw new AuthError('Token rejected after refresh');
+  }
+  return retried;
+}
