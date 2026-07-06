@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '../config/api';
+import { singleFlight } from './singleFlight';
 import {
   clearArborTokens,
   isTokenNearExpiry,
@@ -16,7 +17,7 @@ export class AuthError extends Error {
 
 // Calls Arbor refresh endpoint, stores whatever comes back, returns new access token.
 // On any failure: clears tokens and throws AuthError (fail-closed).
-export async function attemptRefresh(): Promise<string> {
+async function doRefresh(): Promise<string> {
   const refreshToken = await loadArborRefreshToken();
   if (!refreshToken) {
     await clearArborTokens();
@@ -48,6 +49,12 @@ export async function attemptRefresh(): Promise<string> {
   await saveArborTokens(newAccess, newRefresh);
   return newAccess;
 }
+
+// Single-flight wrapper: simultaneous callers (proactive near-expiry + reactive 401
+// across concurrent requests) share ONE refresh round-trip and all receive the same
+// rotated token — so no caller ever replays a burned token under
+// Arbor REFRESH_ROTATION=strict. Mirrors the web client's refreshArborToken.
+export const attemptRefresh: () => Promise<string> = singleFlight(doRefresh);
 
 async function fetchWithToken(
   token: string,
