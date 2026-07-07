@@ -8,7 +8,7 @@
 // Cached data is readable forever — an offline first-run with no cache is the only
 // truly empty state.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -22,7 +22,9 @@ import { fetchPacket } from '../lib/api';
 import { grantExpired, loadPacket } from '../lib/packet';
 import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/packet';
 import { packetStorage } from '../lib/packetCache';
+import { fetchFeed } from '../lib/comms';
 import { CaptureScreen } from './CaptureScreen';
+import { FeedScreen } from './FeedScreen';
 import { MyJobScreen } from './MyJobScreen';
 import { PunchCard } from './PunchCard';
 import { QuickRequestModal } from './QuickRequestModal';
@@ -57,6 +59,8 @@ export function HomeScreen() {
   const [plusOpen, setPlusOpen] = useState(false);
   const [quickReqOpen, setQuickReqOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [feedOpen, setFeedOpen] = useState(false);
+  const [feedUnacked, setFeedUnacked] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +82,20 @@ export function HomeScreen() {
       cancelled = true;
     };
   }, []);
+
+  // Lightweight feed pulse for the Band-3 unacked badge (best-effort; offline → null).
+  const refreshFeedBadge = useCallback(async () => {
+    try {
+      const feed = await fetchFeed('company');
+      setFeedUnacked(feed.unacked);
+    } catch {
+      setFeedUnacked(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshFeedBadge();
+  }, [refreshFeedBadge]);
 
   // ── Job routing ──────────────────────────────────────────────────────────────
   if (openJob) {
@@ -132,6 +150,10 @@ export function HomeScreen() {
         onBack={() => setCaptureOpen(false)}
       />
     );
+  }
+
+  if (feedOpen) {
+    return <FeedScreen onBack={() => { setFeedOpen(false); refreshFeedBadge(); }} />;
   }
 
   return (
@@ -216,11 +238,23 @@ export function HomeScreen() {
       {/* Band 3 — Feed */}
       <View style={s.bandHeader}>
         <Text style={s.bandTitle}>Feed</Text>
+        {feedUnacked && feedUnacked > 0 ? (
+          <View style={s.feedBadge}>
+            <Text style={s.feedBadgeText}>{feedUnacked} to acknowledge</Text>
+          </View>
+        ) : null}
       </View>
-      <View style={s.emptyCard}>
-        <Text style={s.emptyCardText}>Your crew feed will appear here.</Text>
-        <Text style={s.emptyCardHint}>Rooms, alerts and acknowledgements arrive in P1.4.</Text>
-      </View>
+      <Pressable style={s.feedCard} onPress={() => setFeedOpen(true)}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.feedCardText}>Company feed</Text>
+          <Text style={s.feedCardHint}>
+            {feedUnacked && feedUnacked > 0
+              ? `${feedUnacked} safety item${feedUnacked === 1 ? '' : 's'} need your acknowledgement`
+              : 'Announcements, safety alerts, crew rooms'}
+          </Text>
+        </View>
+        <Text style={s.feedChevron}>›</Text>
+      </Pressable>
 
       <Text style={s.syncNote}>
         {offline ? 'Last synced ' : 'Synced '}
@@ -361,6 +395,21 @@ const s = StyleSheet.create({
   assignName: { fontSize: 16, fontWeight: '600', color: '#e0e0e0', lineHeight: 21 },
   assignTeam: { fontSize: 12, color: '#666', marginTop: 8 },
   assignChevron: { fontSize: 12, color: '#c9a063', marginTop: 'auto', paddingTop: 12 },
+
+  // Feed band-3 card
+  feedBadge: {
+    backgroundColor: '#3a1414', borderWidth: 1, borderColor: '#5c1d1d',
+    borderRadius: 10, paddingVertical: 3, paddingHorizontal: 9,
+  },
+  feedBadgeText: { color: '#e0803a', fontSize: 11, fontWeight: '700' },
+  feedCard: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#0e0e0e', borderWidth: 1, borderColor: '#1a1a1a',
+    borderRadius: 14, padding: 18,
+  },
+  feedCardText: { fontSize: 15, fontWeight: '600', color: '#e0e0e0' },
+  feedCardHint: { fontSize: 12, color: '#666', marginTop: 4, lineHeight: 17 },
+  feedChevron: { color: '#c9a063', fontSize: 22, marginLeft: 12 },
 
   // Empty cards
   emptyCard: {

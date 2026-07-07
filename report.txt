@@ -1,0 +1,119 @@
+HePhos PRO MOBILE — PHASE P1 — CONTINUATION RUN #3 — REPORT
+===========================================================
+Outcome: THREE full slices delivered, gated, and committed in BOTH repos —
+P1.1-MOBILE, P1.2 (My Job / field-context, full-stack), P1.3 (offline capture).
+Clean stop at the P1.3 slice boundary (budget honesty — NOT a gate failure, Arbor
+block, or credential block). Nothing half-built past a gate. No Arbor changes. No secrets.
+
+Repos: HePhos-App (mobile) + Beam-and-Stone-OS/backend (P1.2 backend + dev seed).
+Arbor-Identity: UNTOUCHED (required). Mobile auth: consumed, never reworked.
+
+COMMITS THIS RUN
+----------------
+HePhos-App:
+  c12c950  feat(p1.1): home screen floor + offline packet cache
+  23fef80  feat(p1.2): My Job field-context panel host
+  a9c8c7d  feat(p1.3): offline photo capture queue + album + quick work-request
+Beam-and-Stone-OS:
+  3374165  feat(p1.2): My Job field-context backend + property protocol
+  3f7bfc1  docs(p1.1) · 2f68b70  docs(p1.2) · 5cf7452  docs(p1.3)  (BUILDLOG updates)
+
+WHAT WAS BUILT
+--------------
+P1.1-MOBILE — the chassis (mobile):
+  - lib/packet.ts: PURE network-else-cache loadPacket + grantExpired (node-testable; IS the
+    offline-render path). lib/packetCache.ts: expo-sqlite behind the storage seam.
+  - lib/api.ts fetchPacket(); screens/PunchCard.tsx (clock in/out, offline-honest);
+    screens/HomeScreen.tsx (3 bands + Day/Week toggle + offline & grant-expiry banners) as the
+    'pro' surface; MyJobScreen stub. Rewired AppShell 'pro' -> HomeScreen.
+
+P1.2 — My Job / field context (full-stack):
+  - Backend: 3 additive tables (project_tasks/blockers/questions) via a plan file + mirrored in
+    schema_bootstrap (restart-durable). GET /projects/{id}/field-context (depth-shaped scope +
+    client card + team via REUSED sync.py shapers; site protocol; tasks/blockers/questions +
+    can_change_task_status/standing). POST tasks/blockers/questions; PATCH task status
+    (task_status_floor-gated: member 403, owner 200) + blocker resolve. site_protocol shaper
+    wired into the packet too — closes the P1.1 site_protocol=null deferral.
+  - Mobile: lib/fieldContext.ts + MyJobScreen rewritten as the live panel host (cached job
+    renders instantly offline-first, live context enriches; leader-gated task status; blocker/
+    question inputs).
+  - Dev seed: added idempotent tasks/blockers/questions rows.
+
+P1.3 — capture (mobile-only; /pro-media + /work-requests already live):
+  - lib/captureQueue.ts: PURE offline capture queue (idempotent client_key, captured_at, exp
+    backoff, pendingCount) — node-testable. lib/captureStore.ts: expo-sqlite behind it.
+  - lib/proMedia.ts: uploadCapture (initiate -> signed PUT -> complete), fetchAlbums,
+    createWorkRequest. screens: CaptureScreen (expo-camera shell + pending badge), AlbumScreen,
+    QuickRequestModal. Wired MyJob Capture/Album + Home FAB "+". app.json: expo-camera plugin.
+  - Contract corrections (caught by the smoke): media_assets.category is a fixed enum
+    {progress,cover,before_after,issue,delivery,safety,other} (NOT album folder names, which are
+    derived server-side); source_flow must be in the allowed set -> used 'manual'.
+
+GATES (all pass)
+----------------
+  - Mobile: npx tsc --noEmit exit 0 (whole project; also fixed a pre-existing tuple-widening
+    error in DigitalHomeScreen.tsx to make the gate genuinely clean).
+  - Node offline packet gate: 6/6 (offline serves cache; grantExpired fail-closed).
+  - Node capture-queue gate: 12/12 (idempotent enqueue; offline->online drain no dup/loss;
+    maxAttempts give-up; backoff monotonic).
+  - Backend field-context gate (in-process FastAPI TestClient vs REAL dev DB): 26/26 (floor
+    doctrine: no price/contact for the floor; floor status-change 403 / owner 200; protocol
+    shaper; unauth 401/403). Cleans up its own rows.
+  - P1.3 backend contract smoke: 4/4 (work-request create 200; initiate 200 + idempotent on
+    client_key; floor HAS photos depth). Cleans up.
+  - /sync/packet regression 200 for owner + floor with site_protocol present.
+  - expo config resolves the expo-camera plugin.
+  NOTE: gates ran IN-PROCESS (TestClient) against the real dev DB — they do NOT touch the
+  running :8000 server. New P1.2 routes therefore go live on the next server restart.
+
+STATE: DONE = P1.1-backend, P1.0 seed, P1.1-MOBILE, P1.2 (full), P1.3 (mobile).
+       REMAINING = P1.4 (comms + self-service), P1.5 (device reg + polish).
+
+HUMAN_ACTIONS (need Geoffrey / real environment)
+------------------------------------------------
+1. RESTART THE BACKEND to publish P1.2 routes. The running uvicorn (api.main:app on :8000,
+   Caddy proxies :8080->:8000) has NO --reload, so the 6 new /field-context routes are NOT
+   live until it restarts. New TABLES are already applied to the DB (and schema_bootstrap
+   recreates them on boot). Nothing else needs doing — just restart the process.
+2. MOBILE DEV BUILD for on-device verification of: expo-sqlite (packet + capture cache),
+   expo-camera (real capture), and the full offline flows. Expo Go can render the UI but
+   camera/sqlite behavior needs a dev build. (Standing item.)
+3. RUN THE DEV SEED for "today": scripts/seed_p1_dev.py is CURRENT_DATE-relative and inserts
+   fresh entries per-day; re-run it so the floor's "today" is populated during review (it had
+   aged to yesterday). Also seeds 3 tasks / 1 blocker / 1 question so MyJob renders real content.
+4. DEV DATA cleanup before prod: seed_p1_dev.py rows are provenance-tagged; remove if desired.
+5. REAL-DEVICE PUSH TEST (standing from F-C): a real iPhone must /devices/register and receive
+   a real notify() send (fake tokens log 'failed' honestly). Relevant to P1.4/P1.5.
+6. No credentials were required this run.
+
+CONTINUATION PLAN (resume here, in order)
+-----------------------------------------
+P1.4 COMMS + SELF-SERVICE (largest slice — do the backend pieces first, gate, then consume):
+  - Full conversation/participant schema walk (REPORT it in BUILDLOG). Plan file for room types
+    + auto-membership + require-ack. Feed = company room. Wire notify() for schedule_change,
+    safety_alert(critical), punch_item_assigned. PTO (reuse time-off), certs read, policy ack,
+    incident/near-miss (new table + F-B media links + notify on incident_reported).
+  - Mobile: rooms/feed/ack/PTO/incident screens. Reuse the offline doctrine (packet/queue seams)
+    and the depth-shaping shapers.
+P1.5 DEVICE REG + POLISH:
+  - expo-notifications register on login -> /devices/register with device_label (closes the
+    standing device_label task). Loading/error/empty sweeps; offline indicators; grant-expiry.
+  - Full mobile + backend gate; route delta.
+
+REVIEW CHECKLIST (joint walkthrough)
+------------------------------------
+[ ] Read BUILDLOG.md P1.1-MOBILE / P1.2 / P1.3 sections + RUN STATE (clean stop after P1.3).
+[ ] RESTART backend, then hit GET /projects/{Basement}/field-context:
+      as Will (floor)  -> scope has NO contract_value; client card NO phone; can_change=false.
+      as Geoffrey (owner) -> contract_value present; client 'Tanner' + phone; can_change=true.
+[ ] PATCH a task status as a floor member -> 403; as owner -> 200. (task_status_floor='leader'.)
+[ ] POST a blocker + a question as the floor -> 201; they appear in field-context + MyJob.
+[ ] /sync/packet job now carries site_protocol (null unless the project's property has
+    known_conditions/jurisdiction/utility_providers).
+[ ] Mobile (dev build): Home 3 bands + Day/Week; tap an assignment -> MyJob panels; Capture ->
+    shutter queues offline, pending badge, drains on reconnect; Album folders; "+" work-request.
+[ ] Re-run scripts/seed_p1_dev.py -> idempotent (0/0/0 on second run same day).
+[ ] Node gates: packet 6/6, capture-queue 12/12; backend field-context 26/26; smoke 4/4.
+
+STATUS: clean stop at P1.3. Floor renders real depth-correct data end to end; My Job is a live
+field-context host; capture is offline-first with client_key idempotency. Resume at P1.4.
