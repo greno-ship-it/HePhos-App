@@ -1,118 +1,84 @@
-HePhos PRO MOBILE — PHASE P1 — CONTINUATION RUN #4 — FINAL REPORT (P1-COMPLETE)
+HePhos PRO MOBILE — PHASE P1 — FIX RUN #5 — REPORT (Part-1 audit, adjudicated)
 ===============================================================================
-Phase P1 is functionally COMPLETE. This run delivered P1.4 (comms + self-service) and
-P1.5 (device registration + polish), gated each sub-slice, and restarted the live backend
-so every P1 route is published. One documented carve-out: certs-read + policy-ack deferred
-(no backing tables; lower priority than incident/PTO; see the walkthrough + HUMAN_ACTIONS).
+Five review findings addressed, gated, and committed across both repos. No new features
+beyond the list. Backend restarted — all fixes live. No secrets. Arbor-Identity untouched.
 
-Repos: HePhos-App (mobile) + Beam-and-Stone-OS/backend. Arbor-Identity UNTOUCHED. Mobile
-auth consumed, never reworked. No secrets. Backend live on :8000 (Caddy → :8080).
+CANONICAL ROUTE COUNT: 297 distinct API paths (453 route objects incl. methods).
+Unchanged by this fix run — every fix was a behavior/schema change to an EXISTING endpoint;
+no routes added.
 
-COMMITS THIS RUN (run #4)
-------------------------
-Beam-and-Stone-OS:
-  32a5f14  feat(p1.4a): PRO comms feed + acknowledgements + notify() wiring
-  9ff7a4c  feat(p1.4c): incident/near-miss reporting (new table + notify + media seam)
-  + docs commits: 134f60c (p1.4b), 6c34419 (p1.5), and this closeout.
-HePhos-App:
-  e772b86  feat(p1.4b): mobile comms — company/crew feed + acknowledgements
-  b716170  feat(p1.4c): mobile incident reporting + PTO self-service
-  cbf8565  feat(p1.5): device push registration (device_label) + polish sweep
-(Prior runs: P1.1 c12c950, P1.2 3374165/23fef80, P1.3 a9c8c7d — all on main line.)
+COMMITS THIS RUN (#5)
+---------------------
+Beam-and-Stone-OS: 90c4560 (①) · 2496082 (②) · 4ef0901 (③) · f8b89ea (④) · 82b2d75 (⑤)
+HePhos-App:        a21f11b (② mobile) · aa616bc (③ mobile) · 3f6a04d (⑤ mobile)
 
 =====================================================================================
-JOINT-REVIEW WALKTHROUGH  (per slice: OPEN → TAP → EXPECT → GATE it re-proves)
+PART 2 — FIX WALKTHROUGH  (per finding: OPEN → TAP → EXPECT → GATE)
 =====================================================================================
-Setup: backend already restarted this run (health / → 200, auth 401). Re-run
-`backend/scripts/seed_p1_dev.py` if "today" looks empty (it's CURRENT_DATE-relative).
-Two identities: Geoffrey = owner (full), Will = floor/crew member.
 
-── P1.1  CHASSIS (home + offline packet cache) ──────────────────────────────────────
-OPEN:  the PRO surface (home).
-TAP:   the Day/Week toggle; clock in / clock out on the PunchCard.
-EXPECT: 3 bands (Punch / Assignments / Feed), a synced timestamp; as Will the assignment
-        shows NO price. Turn off wifi → the day still renders from cache with an "Offline —
-        last synced" banner; capture pauses honestly if the offline grant has expired.
-GATE:  node offline packet gate 6/6 (loadPacket serves cache when the fetch throws;
-       grantExpired fail-closed). Live /sync/packet 200 for both identities.
+① FLOOR CLIENT-NAME TOGGLE  (doctrine — VERDICT: real/subtle, FIXED)
+   Truth: the client_card shaper never leaked the name VALUE at light depth (it was null),
+   but it INCLUDED a `name: null` KEY — what the old gate print surfaced. Fixed to OMIT the
+   key entirely unless floor_client_name_visible is true; never phone/email at light.
+   OPEN as Will → MyJob / any job card. EXPECT: client card shows address only, no name line.
+   Flip floor_client_name_visible=true (owner, Settings/company-settings) → the name appears;
+   flip back → it's gone. GATE: 14/14 raw-bytes on /sync/packet + /field-context, flip+restore.
 
-── P1.2  MY JOB / FIELD CONTEXT ─────────────────────────────────────────────────────
-OPEN:  tap an assignment card → MyJob.
-TAP:   (as owner) tap a task to advance its status; add a blocker; ask a question.
-EXPECT: Scope/Client/Team/Tasks/Blockers/Questions/Site-protocol panels. As WILL: no price,
-        no client phone/email, task status is READ-ONLY ("set by a crew leader"). As OWNER:
-        contract value + client phone, tappable task status. Cached job renders instantly
-        offline; live context enriches when online.
-GATE:  backend field-context 26/26 (floor doctrine; floor PATCH status 403 / owner 200;
-       protocol shaper; unauth 401/403). Verified on the LIVE server this run.
+② TASK WI-INHERITANCE + EVIDENCE GATES  (VERDICT: real drift, BUILT)
+   OPEN MyJob → the "Set wall anchors" task shows a "▸ Work instruction" toggle; tap it →
+   the assembly-task WI (title/description/est. hours) + the linked work_instruction content
+   (Hang drywall sheet) + safety/tools. The "Pull framing inspection" task shows "● Photo
+   required".
+   TAP (as leader/owner) that task's status toward Done with NO photo → it REFUSES with an
+   honest 409 ("requires a photo…"). TAP "Capture photo for this task ›" → shoot → the photo
+   uploads AND links to the task (media_links subject_type='task'); the badge flips to "✓ Photo
+   attached"; now Done succeeds.
+   GATE: backend 12/12 (WI surfaces incl. wi_content; 409 without evidence, 200 with the link;
+   floor 403 / owner regressions); mobile tsc + capture node gate 12/12.
 
-── P1.3  CAPTURE (offline photo queue + album + quick work-request) ─────────────────
-OPEN:  MyJob → Capture (or Home "+" → Capture photo); Home "+" → Quick work request.
-TAP:   pick a category chip, hit the shutter (offline is fine); then Album; submit a work req.
-EXPECT: each shot queues locally with a client_key + captured_at and a pending↑ badge; on
-        reconnect it drains to /pro-media (initiate → signed PUT → complete), no dup/loss.
-        Album shows folders; work request needs only a title.
-GATE:  node capture-queue gate 12/12 (idempotent enqueue, offline→online drain, backoff);
-       backend contract smoke 4/4 (initiate idempotent on client_key; floor has photos depth).
+③ PUNCH JOB ATTRIBUTION  (VERDICT: real/missing-derivation, FIXED)
+   OPEN home → PunchCard shows today's scheduled job. TAP CLOCK IN.
+   EXPECT the time entry to carry today's project_id (Basement Remodel) — the mobile sends the
+   scheduled job it displays, and the server ALSO derives it from today's schedule if the client
+   omits it. No schedule today → project_id stays NULL (honest). Mid-day switch = P2 (not built).
+   GATE: 4/4 — bare {} clock-in → Basement Remodel; explicit project_id honored; no-schedule → NULL.
 
-── P1.4a/b  COMMS (company/crew feed + acknowledgements) ────────────────────────────
-OPEN:  Home Band 3 "Company feed" card → Feed. (Unacked safety items show a red badge.)
-TAP:   toggle "Safety alert" + post (any worker may) → everyone must Acknowledge; switch
-        rooms (Company / crew); (as owner) post a company announcement.
-EXPECT: safety alerts stand out and demand acknowledgement; a floor user posting a COMPANY
-        announcement gets an honest permission error (needs feed_compose); acks are idempotent;
-        every compose fans out through notify() (logged honestly — no_device without a real
-        device). schedule_change + punch-assignment also fire notify().
-GATE:  backend comms 18/18 (compose gating, idempotent ack, 9-person roster, notify honesty,
-       schedule + punch hooks logged). Mobile tsc clean.
+④ TASK-CREATE GATING  (VERDICT: ruling applied, FIXED)
+   POST project-tasks now needs the SAME task_status_floor standing as a status change
+   (default 'leader'). Blockers + questions stay floor-open. No mobile add-task affordance
+   exists (the floor never had one), so nothing to hide; can_change_task_status already governs
+   task interactions.
+   GATE: 4/4 — floor create 403; owner create 201; floor blocker/question still 201.
 
-── P1.4c  SELF-SERVICE (incident/near-miss + PTO) ───────────────────────────────────
-OPEN:  Home "+" → Report incident / near-miss;  Home "+" → Request time off.
-TAP:   pick kind + severity, describe, Report; (PTO) pick a leave type + dates, submit.
-EXPECT: an incident escalates to the OWNER via a CRITICAL push (bypasses quiet hours); the
-        reporter sees their own reports, the owner sees all; photos attach through the existing
-        media pipeline (subject_type='incident'). PTO routes to the accountable approver and
-        lists your requests with status.
-GATE:  backend incident 11/11 (notify escalation, visibility 403s, validation, media-link seam);
-       PTO reuses the already-gated /team/leave/* endpoints; mobile tsc clean.
-NOTE:  certs-read + policy-ack were DEFERRED (no backing tables; see HUMAN_ACTIONS #4).
-
-── P1.5  DEVICE REGISTRATION + POLISH ───────────────────────────────────────────────
-OPEN:  just sign in (registration is automatic post-/whoami).
-EXPECT: on a DEV BUILD, the app registers this device's Expo token + a device_label
-        (device name/model) at /devices/register. In Expo Go / simulator it no-ops honestly.
-        Loading / error / empty / offline / grant-expiry states are consistent across screens.
-GATE:  backend devices smoke 8/8 (register + device_label/platform persist, idempotent upsert,
-       bad platform 422, revoke); tsc clean; expo config resolves camera + notifications.
+⑤ WR CAPTURE LABELING  (VERDICT: real, FIXED)
+   OPEN home "+" → Quick work request → submit. EXPECT the row to carry intake_source
+   ='field_capture' (distinguishable as a PRO-mobile field capture). Mapping: field-capture
+   marker = intake_source='field_capture' (extended the Literal; no DB CHECK existed, so no DDL).
+   GATE: 3/3 — create 200; response marker; DB row intake_source='field_capture'.
 
 =====================================================================================
-CONSOLIDATED HUMAN_ACTIONS (need Geoffrey / a real environment)
+PART 3 — REGRESSION LEDGER + STATE
 =====================================================================================
-1. MOBILE DEV BUILD — unlocks the native paths Expo Go can't run: expo-sqlite (packet +
-   capture cache), expo-camera (real capture), expo-notifications (push token). Needs an EAS
-   projectId for getExpoPushTokenAsync. Until then these degrade honestly in-app.
-2. REAL-DEVICE PUSH TEST (standing from F-C) — Will's phone opens the app (auto /devices/
-   register), then trigger a real notify() via: a feed safety-alert, an incident report, a
-   schedule change, or a punch assignment. Fake tokens log failed/no_device honestly.
-3. DEV DATA — scripts/seed_p1_dev.py rows are provenance-tagged; the seed is CURRENT_DATE-
-   relative (re-run daily to keep "today" populated). Remove before prod if desired.
-4. CERTS-READ + POLICY-ACK (deferred P1.4c) — decide whether to build. Each needs a new table
-   + endpoint + a small mobile surface; the ack pattern can mirror pro_feed_acks. No table
-   exists today (certs: only competencies skill levels; policy: only onboarding-scoped acks).
-5. OPTIONAL — quiet_hours suppression only applies to non-critical notify types; safety_alert
-   and incident_reported are critical and always send. Confirm the company quiet_hours setting.
-6. No credentials were required this run.
+Full sweep (in-process TestClient vs REAL dev DB + node gates), all GREEN this run:
+  field-context suite 27/27 (now includes floor-create-403) · ① 14/14 · ② 12/12 · ③ 4/4 ·
+  ④ 4/4 · ⑤ 3/3 · comms 18/18 · incident 11/11 · devices 8/8 · pro-media 4/4 ·
+  node packet 6/6 · node capture-queue 12/12 · mobile `npx tsc --noEmit` clean.
+All backend gates clean up their own rows and restore any live state they touch
+(the ① toggle is restored to false).
 
-=====================================================================================
-GATE LEDGER (all green this phase)
-=====================================================================================
-  field-context 26/26 · comms 18/18 · incident 11/11 · pro-media smoke 4/4 · devices smoke 8/8
-  · node offline packet 6/6 · node capture-queue 12/12 · mobile `npx tsc --noEmit` clean
-  · `npx expo config` resolves expo-camera + expo-notifications.
-  All backend gates ran in-process (FastAPI TestClient) against the REAL dev DB and cleaned up
-  their own rows; the running :8000 server was restarted so all P1 routes are live.
+SEED: scripts/seed_p1_dev.py extended (idempotent) — a dev assembly_task linked to a WI
+operation, one task linked to it (WI demo), one task marked evidence_required. Re-run daily
+(CURRENT_DATE-relative schedule).
 
-STATUS: P1-COMPLETE. The floor renders real, depth-correct data end to end; My Job is a live
-field-context host; capture is offline-first & idempotent; comms carry safety acknowledgements;
-incidents escalate; PTO self-serves; devices register for push. Remaining polish item (certs/
-policy) is documented above. Resume there or open P2 next run.
+HUMAN_ACTIONS (unchanged from P1-COMPLETE + carried)
+  1. MOBILE DEV BUILD — unlocks expo-sqlite / expo-camera / expo-notifications (needs an EAS
+     projectId for push tokens). The evidence-capture link, punch attribution, and WR labeling
+     are all exercised by the gates; on-device confirmation needs the dev build.
+  2. REAL-DEVICE PUSH TEST (F-C) — Will's phone registers + receives a real notify().
+  3. DEV DATA — provenance-tagged; the seed is CURRENT_DATE-relative (re-run daily).
+  4. CERTS-READ + POLICY-ACK — still deferred (no backing tables; not in this fix list).
+  5. No credentials were required this run.
+
+STATUS: all five Part-1 findings fixed and gated; P1 remains COMPLETE with the doctrine breach
+(①) closed and the task-quality drift (②) built. Backend live with the fixes. Certs/policy
+remain the only documented P1 carve-out.
