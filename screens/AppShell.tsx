@@ -171,6 +171,9 @@ export function AppShell({ onSignOut }: Props) {
   // ── Active surface (single or multi) ─────────────────────────────────────
   const isMulti     = id.surfaces.length > 1;
   const currentLabel = SURFACE_LABEL[currentSurface] ?? currentSurface;
+  // Single-surface users have no surface switcher — label the menu with their name so the
+  // account sheet (which holds Sign Out) is discoverable instead of a cryptic ≡.
+  const firstName   = (id.display_name || 'Account').trim().split(/\s+/)[0];
 
   return (
     <SafeAreaView style={s.shell}>
@@ -179,9 +182,14 @@ export function AppShell({ onSignOut }: Props) {
       {/* Persistent header */}
       <View style={s.header}>
         <Text style={s.headerWordmark}>HePhos</Text>
-        <Pressable style={s.menuBtn} onPress={() => setMenuOpen(true)}>
+        <Pressable
+          style={s.menuBtn}
+          onPress={() => setMenuOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Account menu and sign out"
+        >
           <Text style={s.menuBtnText}>
-            {isMulti ? `${currentLabel} ▾` : '≡'}
+            {isMulti ? `${currentLabel} ▾` : `${firstName} ▾`}
           </Text>
         </Pressable>
       </View>
@@ -325,8 +333,8 @@ const s = StyleSheet.create({
   surfaceItemActive: { color: '#c9a063', fontWeight: '600' },
   checkmark: { color: '#c9a063', fontSize: 14 },
   sheetSignOut: {
-    marginTop: 10, paddingVertical: 13, alignItems: 'center',
-    borderRadius: 10, borderWidth: 1, borderColor: '#252525',
+    marginTop: 10, paddingVertical: 14, alignItems: 'center',
+    borderRadius: 10, borderWidth: 1, borderColor: '#3d1a1a', backgroundColor: '#160b0b',
   },
-  sheetSignOutText: { color: '#555', fontSize: 13, letterSpacing: 0.5 },
+  sheetSignOutText: { color: '#e0803a', fontSize: 14, fontWeight: '700', letterSpacing: 0.5 },
 });

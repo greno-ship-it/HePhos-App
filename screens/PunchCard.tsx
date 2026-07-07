@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
+import { deviceTimeZone } from '../lib/deviceTz';
 
 interface ActiveEntry {
   id: string;
@@ -87,11 +88,16 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     setBusy(true);
     setActionError('');
     try {
+      const tz = deviceTimeZone();
       const res = await authedFetch('/time-entries/clock-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Attribute the punch to today's scheduled job (server also derives as a fallback).
-        body: JSON.stringify(projectId ? { project_id: projectId } : {}),
+        // Attribute the punch to today's scheduled job (server also derives as a fallback,
+        // on the caller's LOCAL day via tz so attribution matches packet visibility).
+        body: JSON.stringify({
+          ...(projectId ? { project_id: projectId } : {}),
+          ...(tz ? { tz } : {}),
+        }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;

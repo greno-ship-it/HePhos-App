@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  SafeAreaView,
   StyleSheet,
   Text,
   View,
@@ -128,22 +129,31 @@ export function CaptureScreen({ projectId, projectName, subjectType, subjectId, 
     <View style={s.root}>
       <CameraView ref={cameraRef} style={s.camera} facing="back" />
 
-      {/* Top bar */}
-      <View style={s.topBar}>
-        <Pressable onPress={onBack} hitSlop={12}>
-          <Text style={s.done}>Done</Text>
-        </Pressable>
-        <Text style={s.jobName} numberOfLines={1}>
-          {projectName ?? (projectId ? 'This job' : 'Unfiled')}
-        </Text>
-        {pending > 0 ? (
-          <View style={s.badge}>
-            <Text style={s.badgeText}>{pending}↑</Text>
-          </View>
-        ) : (
-          <View style={{ width: 34 }} />
-        )}
-      </View>
+      {/* Top bar — safe-area aware so the close control clears the notch/Dynamic Island.
+          A clearly visible close is the ONLY reliable way out of the live camera. */}
+      <SafeAreaView style={s.topSafe}>
+        <View style={s.topBar}>
+          <Pressable
+            style={s.closeBtn}
+            onPress={onBack}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Close camera"
+          >
+            <Text style={s.closeText}>✕ Close</Text>
+          </Pressable>
+          <Text style={s.jobName} numberOfLines={1}>
+            {projectName ?? (projectId ? 'This job' : 'Unfiled')}
+          </Text>
+          {pending > 0 ? (
+            <View style={s.badge}>
+              <Text style={s.badgeText}>{pending}↑</Text>
+            </View>
+          ) : (
+            <View style={{ width: 64 }} />
+          )}
+        </View>
+      </SafeAreaView>
 
       {/* Category chips */}
       <View style={s.chipRow}>
@@ -192,11 +202,19 @@ const s = StyleSheet.create({
   linkBtn: { marginTop: 18, padding: 8 },
   linkText: { color: '#4ea1ff', fontSize: 14 },
 
+  topSafe: { paddingTop: 8 },
   topBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingTop: 52, paddingHorizontal: 18, paddingBottom: 12,
+    paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12,
   },
-  done: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  // High-contrast pill so the exit is always visible over any camera image.
+  closeBtn: {
+    minWidth: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)',
+    borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14,
+  },
+  closeText: { color: '#fff', fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
   jobName: { flex: 1, textAlign: 'center', color: '#fff', fontSize: 14, marginHorizontal: 12 },
   badge: {
     minWidth: 34, backgroundColor: 'rgba(201,160,99,0.9)',

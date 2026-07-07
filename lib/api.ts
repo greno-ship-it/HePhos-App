@@ -1,4 +1,6 @@
 import { API_BASE_URL } from '../config/api';
+import { emitAuthFailure } from './authEvents';
+import { deviceTimeZone } from './deviceTz';
 import { singleFlight } from './singleFlight';
 import {
   clearArborTokens,
@@ -21,6 +23,7 @@ async function doRefresh(): Promise<string> {
   const refreshToken = await loadArborRefreshToken();
   if (!refreshToken) {
     await clearArborTokens();
+    emitAuthFailure(); // unrecoverable — route to login
     throw new AuthError('No refresh token stored');
   }
 
@@ -39,6 +42,7 @@ async function doRefresh(): Promise<string> {
 
   if (!res.ok) {
     await clearArborTokens();
+    emitAuthFailure(); // refresh token revoked/rejected — route to login
     throw new AuthError('Refresh token rejected by Arbor');
   }
 
@@ -118,6 +122,7 @@ export async function authedFetch(
   const retried = await fetchWithToken(refreshedToken, path, options);
   if (retried.status === 401) {
     await clearArborTokens();
+    emitAuthFailure(); // still rejected after a fresh token — route to login
     throw new AuthError('Token rejected after refresh');
   }
   return retried;
@@ -129,7 +134,11 @@ export async function authedFetch(
 // what triggers the cache fallback. Re-imported type kept local to avoid coupling
 // api.ts to the packet module's other exports.
 export async function fetchPacket(): Promise<import('./packet').WorkPacket> {
-  const res = await authedFetch('/sync/packet');
+  // Send the device timezone so the server computes "today"/the week window in the
+  // caller's LOCAL day (falls back to the company default when omitted).
+  const tz = deviceTimeZone();
+  const path = tz ? `/sync/packet?tz=${encodeURIComponent(tz)}` : '/sync/packet';
+  const res = await authedFetch(path);
   if (!res.ok) {
     throw new Error(`/sync/packet returned ${res.status}`);
   }

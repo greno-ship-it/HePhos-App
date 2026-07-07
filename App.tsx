@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { attemptRefresh } from './lib/api';
+import { onAuthFailure } from './lib/authEvents';
 import {
   clearArborTokens,
   isTokenExpired,
@@ -40,6 +41,16 @@ export default function App() {
       setScreen('login');
     }
     boot();
+  }, []);
+
+  // Any screen hitting an unrecoverable auth failure (revoked session / 401 that can't
+  // refresh) routes cleanly back to login instead of spinning or erroring. The api layer
+  // has already cleared tokens by the time this fires.
+  useEffect(() => {
+    return onAuthFailure(() => {
+      clearArborTokens().catch(() => {});
+      setScreen('login');
+    });
   }, []);
 
   function handleLoginSuccess() {
