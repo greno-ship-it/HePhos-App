@@ -34,10 +34,13 @@ const CATEGORIES: { label: string; value: string }[] = [
 interface Props {
   projectId: string | null; // null = unfiled capture
   projectName?: string | null;
+  // Optional subject to link captured media to (e.g. task evidence).
+  subjectType?: string;
+  subjectId?: string;
   onBack: () => void;
 }
 
-export function CaptureScreen({ projectId, projectName, onBack }: Props) {
+export function CaptureScreen({ projectId, projectName, subjectType, subjectId, onBack }: Props) {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [category, setCategory] = useState(CATEGORIES[0].value);
@@ -80,6 +83,8 @@ export function CaptureScreen({ projectId, projectName, onBack }: Props) {
         local_uri: photo.uri,
         content_type: 'image/jpeg',
         category,
+        subject_type: subjectType,
+        subject_id: subjectId,
       });
       setSessionCount((n) => n + 1);
       await refreshPending();

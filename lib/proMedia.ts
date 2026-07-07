@@ -62,6 +62,21 @@ export const uploadCapture: UploadFn = async (item: CaptureItem) => {
     const d = (await done.json().catch(() => ({}))) as Record<string, unknown>;
     throw new Error(String(d.detail ?? `complete failed (${done.status})`));
   }
+
+  // 4. link to a subject when the capture was launched with one (e.g. task evidence).
+  // Idempotent server-side (ON CONFLICT DO NOTHING); a link failure must not fail the
+  // upload — the media is stored, and a re-drain of a done item won't reach here.
+  if (item.subject_type && item.subject_id) {
+    try {
+      await authedFetch(`/pro-media/${init.media_id}/links`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subject_type: item.subject_type, subject_id: item.subject_id }),
+      });
+    } catch {
+      /* best-effort link; the photo is safely uploaded regardless */
+    }
+  }
   return { media_id: init.media_id };
 };
 

@@ -18,7 +18,10 @@ export interface CaptureItem {
   project_id: string | null; // job this capture belongs to (null = unfiled)
   local_uri: string;         // on-device file uri
   content_type: string;      // e.g. 'image/jpeg'
-  category: string;          // album bucket chosen at capture (e.g. 'In-Progress', 'Safety')
+  category: string;          // album bucket chosen at capture (e.g. 'progress', 'safety')
+  // Optional subject to link the uploaded media to (e.g. a task's evidence).
+  subject_type?: string;     // e.g. 'task'
+  subject_id?: string;       // e.g. the project_tasks id
   status: CaptureStatus;
   attempts: number;
   last_error?: string;
@@ -68,6 +71,8 @@ export async function enqueueCapture(
     local_uri: string;
     content_type: string;
     category: string;
+    subject_type?: string;
+    subject_id?: string;
   },
 ): Promise<CaptureItem> {
   const existing = await storage.get(input.client_key);

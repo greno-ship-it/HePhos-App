@@ -7,7 +7,7 @@
 // and fail honestly. Depth shaping is done server-side — this screen only displays
 // what it's given, so it can't leak price/contact bytes the caller isn't entitled to.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -73,26 +73,29 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
   const [questionText, setQuestionText] = useState('');
   const [submitting, setSubmitting] = useState<'blocker' | 'question' | null>(null);
   const [overlay, setOverlay] = useState<'none' | 'capture' | 'album'>('none');
+  // Task-scoped capture: when set, the capture overlay links media to this task.
+  const [captureSubject, setCaptureSubject] = useState<{ type: string; id: string } | null>(null);
+  const [expandedTask, setExpandedTask] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const data = await fetchFieldContext(job.project_id);
+      setFc(data);
+      setFcState('live');
+    } catch {
+      // Offline (or auth) — fall back to the cached job packet.
+      setFcState('offline');
+    }
+  }, [job.project_id]);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const data = await fetchFieldContext(job.project_id);
-        if (cancelled) return;
-        setFc(data);
-        setFcState('live');
-      } catch {
-        if (cancelled) return;
-        // Offline (or auth) — fall back to the cached job packet.
-        setFcState('offline');
-      }
-    }
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [job.project_id]);
+    reload();
+  }, [reload]);
+
+  function openTaskCapture(taskId: string) {
+    setCaptureSubject({ type: 'task', id: taskId });
+    setOverlay('capture');
+  }
 
   // Prefer live context, fall back to the cached job packet for the static panels.
   const scope = fc?.scope ?? job.scope;
@@ -161,7 +164,9 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
       <CaptureScreen
         projectId={job.project_id}
         projectName={jobName}
-        onBack={() => setOverlay('none')}
+        subjectType={captureSubject?.type}
+        subjectId={captureSubject?.id}
+        onBack={() => { setOverlay('none'); setCaptureSubject(null); reload(); }}
       />
     );
   }
@@ -249,28 +254,82 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
           ) : fc.tasks.length === 0 ? (
             <Text style={s.emptyLine}>No tasks yet.</Text>
           ) : (
-            fc.tasks.map((t: FCTask) => (
-              <Pressable
-                key={t.id}
-                style={s.taskRow}
-                onPress={() => cycleTask(t)}
-                disabled={!canChange || !!busyTask}
-              >
-                <View style={s.taskMain}>
-                  <Text style={[s.taskTitle, t.status === 'done' && s.taskDone]}>{t.title}</Text>
-                  {t.description ? <Text style={s.taskDesc}>{t.description}</Text> : null}
-                </View>
-                {busyTask === t.id ? (
-                  <ActivityIndicator color="#c9a063" />
-                ) : (
-                  <View style={[s.statusPill, { borderColor: STATUS_COLOR[t.status] ?? '#555' }]}>
-                    <Text style={[s.statusPillText, { color: STATUS_COLOR[t.status] ?? '#888' }]}>
-                      {STATUS_LABEL[t.status] ?? t.status}
-                    </Text>
+            fc.tasks.map((t: FCTask) => {
+              const wi = t.work_instruction;
+              const expanded = expandedTask === t.id;
+              return (
+                <View key={t.id} style={s.taskBlock}>
+                  <View style={s.taskRow}>
+                    <Pressable
+                      style={s.taskMain}
+                      onPress={() => cycleTask(t)}
+                      disabled={!canChange || !!busyTask}
+                    >
+                      <Text style={[s.taskTitle, t.status === 'done' && s.taskDone]}>{t.title}</Text>
+                      {t.description ? <Text style={s.taskDesc}>{t.description}</Text> : null}
+                      {/* Tags: WI available / evidence status */}
+                      <View style={s.tagRow}>
+                        {wi ? (
+                          <Pressable onPress={() => setExpandedTask(expanded ? null : t.id)} hitSlop={6}>
+                            <Text style={s.wiTag}>{expanded ? '▾ Work instruction' : '▸ Work instruction'}</Text>
+                          </Pressable>
+                        ) : null}
+                        {t.evidence_required ? (
+                          <Text style={[s.evTag, t.has_evidence ? s.evTagOk : s.evTagNeed]}>
+                            {t.has_evidence ? '✓ Photo attached' : '● Photo required'}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                    {busyTask === t.id ? (
+                      <ActivityIndicator color="#c9a063" />
+                    ) : (
+                      <View style={[s.statusPill, { borderColor: STATUS_COLOR[t.status] ?? '#555' }]}>
+                        <Text style={[s.statusPillText, { color: STATUS_COLOR[t.status] ?? '#888' }]}>
+                          {STATUS_LABEL[t.status] ?? t.status}
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                )}
-              </Pressable>
-            ))
+
+                  {/* Evidence Capture shortcut */}
+                  {t.evidence_required && !t.has_evidence ? (
+                    <Pressable style={s.captureShortcut} onPress={() => openTaskCapture(t.id)}>
+                      <Text style={s.captureShortcutText}>Capture photo for this task ›</Text>
+                    </Pressable>
+                  ) : null}
+
+                  {/* Work-instruction detail */}
+                  {wi && expanded ? (
+                    <View style={s.wiPanel}>
+                      {wi.title ? <Text style={s.wiTitle}>{wi.title}</Text> : null}
+                      {wi.estimated_hours != null ? (
+                        <Text style={s.wiMeta}>Est. {wi.estimated_hours} h</Text>
+                      ) : null}
+                      {wi.description ? <Text style={s.wiText}>{wi.description}</Text> : null}
+                      {wi.wi_content ? (
+                        <>
+                          <Text style={s.wiSubLabel}>{wi.wi_title ?? 'Instructions'}</Text>
+                          <Text style={s.wiText}>{wi.wi_content}</Text>
+                        </>
+                      ) : null}
+                      {wi.safety_notes ? (
+                        <>
+                          <Text style={s.wiSubLabel}>Safety</Text>
+                          <Text style={s.wiSafety}>{wi.safety_notes}</Text>
+                        </>
+                      ) : null}
+                      {wi.tools_required ? (
+                        <>
+                          <Text style={s.wiSubLabel}>Tools</Text>
+                          <Text style={s.wiText}>{wi.tools_required}</Text>
+                        </>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })
           )}
           {fc && !canChange ? (
             <Text style={s.readonlyNote}>Status is set by a crew leader.</Text>
@@ -465,14 +524,38 @@ const s = StyleSheet.create({
   // Tasks
   needConn: { fontSize: 13, color: '#555', lineHeight: 20 },
   emptyLine: { fontSize: 14, color: '#555' },
+  taskBlock: { borderBottomWidth: 1, borderBottomColor: '#161616', paddingVertical: 4 },
   taskRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#161616', gap: 12,
+    paddingVertical: 8, gap: 12,
   },
   taskMain: { flex: 1 },
   taskTitle: { fontSize: 15, color: '#d8d8d8', lineHeight: 20 },
   taskDone: { color: '#4a4a4a', textDecorationLine: 'line-through' },
   taskDesc: { fontSize: 12, color: '#5a5a5a', marginTop: 2 },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 6 },
+  wiTag: { fontSize: 12, color: '#4ea1ff' },
+  evTag: { fontSize: 12, fontWeight: '600' },
+  evTagNeed: { color: '#e0803a' },
+  evTagOk: { color: '#5db55d' },
+  captureShortcut: {
+    alignSelf: 'flex-start', marginBottom: 8, marginTop: 2,
+    backgroundColor: '#140d06', borderWidth: 1, borderColor: '#2a2410',
+    borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12,
+  },
+  captureShortcutText: { color: '#c9a063', fontSize: 13, fontWeight: '600' },
+  wiPanel: {
+    backgroundColor: '#0a0a0a', borderWidth: 1, borderColor: '#1c2733',
+    borderRadius: 10, padding: 12, marginBottom: 10,
+  },
+  wiTitle: { fontSize: 14, fontWeight: '700', color: '#e0e0e0', marginBottom: 2 },
+  wiMeta: { fontSize: 11, color: '#4ea1ff', marginBottom: 8 },
+  wiSubLabel: {
+    fontSize: 10, color: '#555', letterSpacing: 1, textTransform: 'uppercase',
+    marginTop: 10, marginBottom: 4,
+  },
+  wiText: { fontSize: 13, color: '#bfbfbf', lineHeight: 19 },
+  wiSafety: { fontSize: 13, color: '#e0803a', lineHeight: 19 },
   statusPill: {
     borderWidth: 1, borderRadius: 20, paddingVertical: 4, paddingHorizontal: 10,
   },

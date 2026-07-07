@@ -23,12 +23,22 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
            local_uri       TEXT NOT NULL,
            content_type    TEXT NOT NULL,
            category        TEXT NOT NULL,
+           subject_type    TEXT,
+           subject_id      TEXT,
            status          TEXT NOT NULL,
            attempts        INTEGER NOT NULL DEFAULT 0,
            last_error      TEXT,
            remote_media_id TEXT
          );`,
       );
+      // Guarded migration for installs created before the subject columns existed.
+      for (const col of ['subject_type', 'subject_id']) {
+        try {
+          await db.execAsync(`ALTER TABLE capture_queue ADD COLUMN ${col} TEXT;`);
+        } catch {
+          /* column already exists */
+        }
+      }
       return db;
     })();
   }
@@ -42,6 +52,8 @@ interface Row {
   local_uri: string;
   content_type: string;
   category: string;
+  subject_type: string | null;
+  subject_id: string | null;
   status: string;
   attempts: number;
   last_error: string | null;
@@ -56,6 +68,8 @@ function fromRow(r: Row): CaptureItem {
     local_uri: r.local_uri,
     content_type: r.content_type,
     category: r.category,
+    subject_type: r.subject_type ?? undefined,
+    subject_id: r.subject_id ?? undefined,
     status: r.status as CaptureStatus,
     attempts: r.attempts,
     last_error: r.last_error ?? undefined,
@@ -86,14 +100,16 @@ export const captureStore: QueueStorage = {
     await db.runAsync(
       `INSERT INTO capture_queue
          (client_key, captured_at, project_id, local_uri, content_type, category,
-          status, attempts, last_error, remote_media_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          subject_type, subject_id, status, attempts, last_error, remote_media_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(client_key) DO UPDATE SET
          captured_at = excluded.captured_at,
          project_id = excluded.project_id,
          local_uri = excluded.local_uri,
          content_type = excluded.content_type,
          category = excluded.category,
+         subject_type = excluded.subject_type,
+         subject_id = excluded.subject_id,
          status = excluded.status,
          attempts = excluded.attempts,
          last_error = excluded.last_error,
@@ -104,6 +120,8 @@ export const captureStore: QueueStorage = {
       item.local_uri,
       item.content_type,
       item.category,
+      item.subject_type ?? null,
+      item.subject_id ?? null,
       item.status,
       item.attempts,
       item.last_error ?? null,

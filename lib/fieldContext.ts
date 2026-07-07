@@ -6,6 +6,19 @@
 import { authedFetch } from './api';
 import type { ClientCard, JobScope, TeamMember } from './packet';
 
+export interface WorkInstruction {
+  source: string;
+  assembly_task_id: string;
+  title: string | null;
+  description: string | null;
+  estimated_hours: number | null;
+  notes: string | null;
+  wi_title?: string | null;
+  wi_content?: string | null;
+  safety_notes?: string | null;
+  tools_required?: string | null;
+}
+
 export interface FCTask {
   id: string;
   title: string;
@@ -13,6 +26,10 @@ export interface FCTask {
   status: 'open' | 'in_progress' | 'blocked' | 'done' | string;
   assigned_to: string | null;
   sort_order: number;
+  assembly_task_id: string | null;
+  evidence_required: boolean;
+  has_evidence: boolean;
+  work_instruction: WorkInstruction | null;
   created_at: string | null;
   updated_at: string | null;
 }
