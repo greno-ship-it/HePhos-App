@@ -1,84 +1,90 @@
-HePhos PRO MOBILE — PHASE P1 — FIX RUN #5 — REPORT (Part-1 audit, adjudicated)
+HePhos PRO MOBILE — PHASE P1 — FIX RUN #6 — REPORT (two field-confirmed findings)
 ===============================================================================
-Five review findings addressed, gated, and committed across both repos. No new features
-beyond the list. Backend restarted — all fixes live. No secrets. Arbor-Identity untouched.
+Two field-confirmed P1 findings addressed, gated, and committed across both repos. No new
+features beyond the list. No secrets. Arbor-Identity untouched. Backend restart is PENDING
+(admin nssm restart — see below); all backend gates ran in-process vs the REAL dev DB.
 
-CANONICAL ROUTE COUNT: 297 distinct API paths (453 route objects incl. methods).
-Unchanged by this fix run — every fix was a behavior/schema change to an EXISTING endpoint;
-no routes added.
+CANONICAL ROUTE COUNT: 297 distinct API paths — UNCHANGED. ② is a behavior/param change to
+existing endpoints (?tz= is a query param + X-Timezone header, not a new route).
 
-COMMITS THIS RUN (#5)
+COMMITS THIS RUN (#6)
 ---------------------
-Beam-and-Stone-OS: 90c4560 (①) · 2496082 (②) · 4ef0901 (③) · f8b89ea (④) · 82b2d75 (⑤)
-HePhos-App:        a21f11b (② mobile) · aa616bc (③ mobile) · 3f6a04d (⑤ mobile)
+Beam-and-Stone-OS: 8271400 (② local-day timezone: sync + clock-in + helper + plan + gate)
+HePhos-App:        c5f773a (① camera close + discoverable sign-out + auth routing · ② device tz)
 
 =====================================================================================
 PART 2 — FIX WALKTHROUGH  (per finding: OPEN → TAP → EXPECT → GATE)
 =====================================================================================
 
-① FLOOR CLIENT-NAME TOGGLE  (doctrine — VERDICT: real/subtle, FIXED)
-   Truth: the client_card shaper never leaked the name VALUE at light depth (it was null),
-   but it INCLUDED a `name: null` KEY — what the old gate print surfaced. Fixed to OMIT the
-   key entirely unless floor_client_name_visible is true; never phone/email at light.
-   OPEN as Will → MyJob / any job card. EXPECT: client card shows address only, no name line.
-   Flip floor_client_name_visible=true (owner, Settings/company-settings) → the name appears;
-   flip back → it's gone. GATE: 14/14 raw-bytes on /sync/packet + /field-context, flip+restore.
+① CAMERA NAV TRAP + AFFORDANCE SWEEP + SIGN-OUT  (field-confirmed on device — FIXED)
+   Camera: OPEN home "+" → Capture photo (or MyJob → Capture). EXPECT a clearly visible
+   "✕ Close" pill top-left, clear of the notch/Dynamic Island (safe-area aware), high
+   contrast over the live camera. TAP it → returns HOME when opened from "+", and returns
+   to the TASK when opened from a task's "Capture photo for this task ›". (The old white
+   "Done" text was low-contrast and not safe-area aware — the field trap.)
 
-② TASK WI-INHERITANCE + EVIDENCE GATES  (VERDICT: real drift, BUILT)
-   OPEN MyJob → the "Set wall anchors" task shows a "▸ Work instruction" toggle; tap it →
-   the assembly-task WI (title/description/est. hours) + the linked work_instruction content
-   (Hang drywall sheet) + safety/tools. The "Pull framing inspection" task shows "● Photo
-   required".
-   TAP (as leader/owner) that task's status toward Done with NO photo → it REFUSES with an
-   honest 409 ("requires a photo…"). TAP "Capture photo for this task ›" → shoot → the photo
-   uploads AND links to the task (media_links subject_type='task'); the badge flips to "✓ Photo
-   attached"; now Done succeeds.
-   GATE: backend 12/12 (WI surfaces incl. wi_content; 409 without evidence, 200 with the link;
-   floor 403 / owner regressions); mobile tsc + capture node gate 12/12.
+   SWEEP (every P1 screen). All sub-screens render inside the app shell BELOW its persistent
+   header, so their top bars are already inset; only the full-bleed camera needed its own
+   safe-area handling:
+     CaptureScreen ....... FIXED (was the trap) — safe-area "✕ Close" pill
+     MyJobScreen ......... OK — "‹ Home" top-left
+     AlbumScreen ......... OK — "‹ Back" top-left
+     FeedScreen .......... OK — "‹ Home" top-left
+     IncidentScreen ...... OK — "‹ Home" top-left
+     PTOScreen ........... OK — "‹ Home" top-left
+     QuickRequestModal ... OK — Cancel + tap-overlay dismiss + hardware back
+     HomeScreen (root) ... N/A (root surface); account menu in the header (below)
 
-③ PUNCH JOB ATTRIBUTION  (VERDICT: real/missing-derivation, FIXED)
-   OPEN home → PunchCard shows today's scheduled job. TAP CLOCK IN.
-   EXPECT the time entry to carry today's project_id (Basement Remodel) — the mobile sends the
-   scheduled job it displays, and the server ALSO derives it from today's schedule if the client
-   omits it. No schedule today → project_id stays NULL (honest). Mid-day switch = P2 (not built).
-   GATE: 4/4 — bare {} clock-in → Basement Remodel; explicit project_id honored; no-schedule → NULL.
+   Sign-out: OPEN the header menu (now labeled with your name, e.g. "Will ▾", instead of a
+   cryptic ≡) → the account sheet shows a clearly styled "Sign Out" that clears tokens and
+   returns to LoginScreen. Auth failure: if the session is revoked / a 401 can't refresh,
+   the app now routes cleanly to LoginScreen (was a dead-end "sign out and back in" note).
+   GATE: mobile `npx tsc --noEmit` clean; node packet 6/6, capture-queue 12/12. Emit fires
+   ONLY on the three token-clearing rejection paths (never offline).
 
-④ TASK-CREATE GATING  (VERDICT: ruling applied, FIXED)
-   POST project-tasks now needs the SAME task_status_floor standing as a status change
-   (default 'leader'). Blockers + questions stay floor-open. No mobile add-task affordance
-   exists (the floor never had one), so nothing to hide; can_change_task_status already governs
-   task interactions.
-   GATE: 4/4 — floor create 403; owner create 201; floor blocker/question still 201.
-
-⑤ WR CAPTURE LABELING  (VERDICT: real, FIXED)
-   OPEN home "+" → Quick work request → submit. EXPECT the row to carry intake_source
-   ='field_capture' (distinguishable as a PRO-mobile field capture). Mapping: field-capture
-   marker = intake_source='field_capture' (extended the Literal; no DB CHECK existed, so no DDL).
-   GATE: 3/3 — create 200; response marker; DB row intake_source='field_capture'.
+② "TODAY" = THE PERSON'S LOCAL DAY, NOT SERVER UTC  (Dive-10 seam — FIXED)
+   OPEN the app late evening (local) that is already the next day in UTC. EXPECT home's
+   "Today" + this-week assignments to reflect YOUR local day, and a clock-in to attribute to
+   today's scheduled job — not the UTC day. The mobile sends the device IANA timezone with
+   /sync/packet (?tz=) and clock-in ({tz}); the backend computes today + the [today..+6]
+   window and the punch schedule derivation in that tz (falling back to the company
+   default_timezone, then America/New_York).
+   GATE (deterministic, fixed instant 2026-07-07 03:47 UTC = 11:47 PM EDT Jul-6): 13/13 —
+   EDT today=07-06 / UTC today=07-07; a 07-06 09:00–17:00 EDT entry is IN the EDT window and
+   HIDDEN from the UTC window; the week window shifts a day; punch attributes the Jul-6 entry
+   under EDT and nothing under UTC (attribution agrees with visibility). Endpoint tz
+   regression 7/7; clock-in smoke 2/2.
 
 =====================================================================================
 PART 3 — REGRESSION LEDGER + STATE
 =====================================================================================
-Full sweep (in-process TestClient vs REAL dev DB + node gates), all GREEN this run:
-  field-context suite 27/27 (now includes floor-create-403) · ① 14/14 · ② 12/12 · ③ 4/4 ·
-  ④ 4/4 · ⑤ 3/3 · comms 18/18 · incident 11/11 · devices 8/8 · pro-media 4/4 ·
-  node packet 6/6 · node capture-queue 12/12 · mobile `npx tsc --noEmit` clean.
-All backend gates clean up their own rows and restore any live state they touch
-(the ① toggle is restored to false).
+Backend (in-process vs REAL dev DB, ephemeral rows rolled back / cleaned up):
+  ② tz local-day gate 13/13 · /sync/packet tz endpoint 7/7 · clock-in smoke 2/2.
+Mobile:
+  `npx tsc --noEmit` clean · node packet offline 6/6 · node capture-queue 12/12.
+Route count 297 (unchanged). No Arbor changes. No secrets.
 
-SEED: scripts/seed_p1_dev.py extended (idempotent) — a dev assembly_task linked to a WI
-operation, one task linked to it (WI demo), one task marked evidence_required. Re-run daily
-(CURRENT_DATE-relative schedule).
+SEED / SETTINGS: company_settings.default_timezone seeded '{"value":"America/New_York"}'
+(idempotent, ON CONFLICT DO NOTHING) + migrations/plans/P1-FIX_default_timezone_setting_PLAN.sql.
 
-HUMAN_ACTIONS (unchanged from P1-COMPLETE + carried)
-  1. MOBILE DEV BUILD — unlocks expo-sqlite / expo-camera / expo-notifications (needs an EAS
-     projectId for push tokens). The evidence-capture link, punch attribution, and WR labeling
-     are all exercised by the gates; on-device confirmation needs the dev build.
-  2. REAL-DEVICE PUSH TEST (F-C) — Will's phone registers + receives a real notify().
-  3. DEV DATA — provenance-tagged; the seed is CURRENT_DATE-relative (re-run daily).
-  4. CERTS-READ + POLICY-ACK — still deferred (no backing tables; not in this fix list).
-  5. No credentials were required this run.
+BACKEND RESTART — PENDING (admin): the running :8000 service is NSSM-managed with no --reload,
+so ② is proven by gates but NOT yet live on :8000. Run deploy-hephos.ps1 (admin) or
+`nssm restart HePhosBackend`. Route count unchanged, so no route re-publish is needed.
 
-STATUS: all five Part-1 findings fixed and gated; P1 remains COMPLETE with the doctrine breach
-(①) closed and the task-quality drift (②) built. Backend live with the fixes. Certs/policy
-remain the only documented P1 carve-out.
+ON-DEVICE CHECKLIST (Will's phone / a dev build)
+------------------------------------------------
+[ ] Camera back-out: from "+" → Capture, tap "✕ Close" → lands HOME. From a task's
+    "Capture photo for this task ›", tap "✕ Close" → lands back on the TASK. The pill is
+    fully visible (clear of the notch/Dynamic Island) and readable over a bright scene.
+[ ] Sign-out: tap the header menu ("<name> ▾") → Sign Out → returns to the login screen;
+    re-open the app → it asks you to sign in (tokens cleared).
+[ ] Auth failure routes clean: (if reproducible) revoke the session server-side, then act in
+    the app → it returns to LoginScreen rather than spinning or erroring.
+[ ] Same-window fresh "today": open the app late evening local (past 8 PM ET, i.e. already
+    tomorrow UTC). Home's "Today" and the clock-in job should show TODAY (your local day),
+    not tomorrow. After the backend restart, confirm on the real device.
+[ ] (Carried) Real-device push registration + delivery; live camera byte upload (dev build).
+
+STATUS: both field-confirmed findings fixed and gated. Camera trap closed, sign-out made
+discoverable + auth routing added, and "today" is now the caller's local day end-to-end.
+Backend restart is the one pending step to make ② live on :8000.
