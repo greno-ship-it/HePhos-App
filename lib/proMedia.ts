@@ -121,7 +121,8 @@ export async function createWorkRequest(
   title: string,
   opts?: { description?: string; priority?: 'low' | 'normal' | 'high' | 'urgent'; project_id?: string },
 ): Promise<WorkRequestResult> {
-  const body: Record<string, unknown> = { title, intake_source: 'phone', source_channel: 'phone' };
+  // intake_source='field_capture' marks this as a PRO-mobile field capture (P1 FIX-⑤).
+  const body: Record<string, unknown> = { title, intake_source: 'field_capture' };
   if (opts?.description) body.description = opts.description;
   if (opts?.priority) body.priority = opts.priority;
   // project_id is not a work_requests column; kept in description context if provided.
