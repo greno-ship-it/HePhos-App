@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { clearLastSurface, getLastSurface, setLastSurface } from '../lib/prefs';
+import { registerForPush } from '../lib/pushRegister';
 import { HomeScreen } from './HomeScreen';
 import { CivicScreen } from './surfaces/CivicScreen';
 import { DigitalHomeScreen } from './surfaces/DigitalHomeScreen';
@@ -77,6 +78,10 @@ export function AppShell({ onSignOut }: Props) {
         }
         const data = (await r.json()) as WhoamiResponse;
         setIdentity(data);
+
+        // P1.5: best-effort push registration once authenticated (non-blocking; a
+        // no-employee identity or Expo Go simply yields registered:false).
+        registerForPush().catch(() => {});
 
         if (data.surfaces.length > 0) {
           const last = await getLastSurface();

@@ -29,7 +29,8 @@
         {
           "cameraPermission": "Allow HePhos to use the camera to capture job photos."
         }
-      ]
+      ],
+      "expo-notifications"
     ]
   }
 }
