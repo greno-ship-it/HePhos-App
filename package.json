@@ -4,6 +4,8 @@
   "main": "index.ts",
   "dependencies": {
     "expo": "~54.0.0",
+    "expo-camera": "~17.0.10",
+    "expo-crypto": "~15.0.9",
     "expo-secure-store": "~15.0.8",
     "expo-sqlite": "~16.0.10",
     "expo-status-bar": "~3.0.9",

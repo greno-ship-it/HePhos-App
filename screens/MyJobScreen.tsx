@@ -19,6 +19,8 @@ import {
 } from 'react-native';
 import { AuthError } from '../lib/api';
 import type { JobPacket, ScheduleEntry } from '../lib/packet';
+import { AlbumScreen } from './AlbumScreen';
+import { CaptureScreen } from './CaptureScreen';
 import {
   createBlocker,
   createQuestion,
@@ -70,6 +72,7 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
   const [blockerText, setBlockerText] = useState('');
   const [questionText, setQuestionText] = useState('');
   const [submitting, setSubmitting] = useState<'blocker' | 'question' | null>(null);
+  const [overlay, setOverlay] = useState<'none' | 'capture' | 'album'>('none');
 
   useEffect(() => {
     let cancelled = false;
@@ -151,13 +154,41 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
     }
   }
 
+  const jobName = fc?.name ?? job.name;
+
+  if (overlay === 'capture') {
+    return (
+      <CaptureScreen
+        projectId={job.project_id}
+        projectName={jobName}
+        onBack={() => setOverlay('none')}
+      />
+    );
+  }
+  if (overlay === 'album') {
+    return (
+      <AlbumScreen
+        projectId={job.project_id}
+        projectName={jobName}
+        onBack={() => setOverlay('none')}
+      />
+    );
+  }
+
   return (
     <View style={s.root}>
       <View style={s.topBar}>
         <Pressable style={s.backBtn} onPress={onBack} hitSlop={12}>
           <Text style={s.backText}>‹ Home</Text>
         </Pressable>
-        <Text style={s.stub}>MY JOB</Text>
+        <View style={s.topActions}>
+          <Pressable style={s.topAction} onPress={() => setOverlay('capture')} hitSlop={8}>
+            <Text style={s.topActionText}>Capture</Text>
+          </Pressable>
+          <Pressable style={s.topAction} onPress={() => setOverlay('album')} hitSlop={8}>
+            <Text style={s.topActionText}>Album</Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
@@ -395,7 +426,12 @@ const s = StyleSheet.create({
   },
   backBtn: { paddingVertical: 4, paddingRight: 8 },
   backText: { color: '#4ea1ff', fontSize: 15 },
-  stub: { fontSize: 10, fontWeight: '700', color: '#c9a063', letterSpacing: 3 },
+  topActions: { flexDirection: 'row', gap: 8 },
+  topAction: {
+    borderWidth: 1, borderColor: '#2a2410', backgroundColor: '#100d06',
+    borderRadius: 8, paddingVertical: 5, paddingHorizontal: 12,
+  },
+  topActionText: { color: '#c9a063', fontSize: 12, fontWeight: '600', letterSpacing: 0.5 },
   body: { padding: 20, paddingBottom: 64 },
   jobName: { fontSize: 24, fontWeight: '700', color: '#e8e8e8', letterSpacing: 0.2 },
   projNo: { fontSize: 12, color: '#555', marginTop: 3 },

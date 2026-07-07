@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,8 +22,10 @@ import { fetchPacket } from '../lib/api';
 import { grantExpired, loadPacket } from '../lib/packet';
 import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/packet';
 import { packetStorage } from '../lib/packetCache';
+import { CaptureScreen } from './CaptureScreen';
 import { MyJobScreen } from './MyJobScreen';
 import { PunchCard } from './PunchCard';
+import { QuickRequestModal } from './QuickRequestModal';
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 type Range = 'day' | 'week';
@@ -51,6 +54,9 @@ export function HomeScreen() {
   const [errorMsg, setErrorMsg] = useState('');
   const [range, setRange] = useState<Range>('day');
   const [openJob, setOpenJob] = useState<{ job: JobPacket; entry: ScheduleEntry | null } | null>(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [quickReqOpen, setQuickReqOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,7 +124,18 @@ export function HomeScreen() {
     if (job) setOpenJob({ job, entry });
   }
 
+  if (captureOpen) {
+    return (
+      <CaptureScreen
+        projectId={todaysFirstJob?.project_id ?? null}
+        projectName={todaysFirstJob?.name ?? null}
+        onBack={() => setCaptureOpen(false)}
+      />
+    );
+  }
+
   return (
+    <View style={s.rootWrap}>
     <ScrollView style={s.root} contentContainerStyle={s.content}>
       {/* Banners */}
       {offline ? (
@@ -212,12 +229,67 @@ export function HomeScreen() {
         })}
       </Text>
     </ScrollView>
+
+      {/* Global "+" */}
+      <Pressable style={s.fab} onPress={() => setPlusOpen(true)}>
+        <Text style={s.fabText}>+</Text>
+      </Pressable>
+
+      {/* Action chooser */}
+      <Modal visible={plusOpen} transparent animationType="fade" onRequestClose={() => setPlusOpen(false)}>
+        <Pressable style={s.chooserOverlay} onPress={() => setPlusOpen(false)}>
+          <Pressable style={s.chooser} onPress={() => {}}>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setCaptureOpen(true); }}
+            >
+              <Text style={s.chooserItemText}>Capture photo</Text>
+              <Text style={s.chooserItemSub}>
+                {todaysFirstJob?.name ?? 'Unfiled'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setQuickReqOpen(true); }}
+            >
+              <Text style={s.chooserItemText}>Quick work request</Text>
+              <Text style={s.chooserItemSub}>Flag something for the office</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <QuickRequestModal visible={quickReqOpen} onClose={() => setQuickReqOpen(false)} />
+    </View>
   );
 }
 
 const s = StyleSheet.create({
+  rootWrap: { flex: 1, backgroundColor: '#0a0a0a' },
   root: { flex: 1, backgroundColor: '#0a0a0a' },
-  content: { padding: 18, paddingBottom: 40 },
+  content: { padding: 18, paddingBottom: 96 },
+
+  // Global "+"
+  fab: {
+    position: 'absolute', right: 20, bottom: 28,
+    width: 56, height: 56, borderRadius: 28,
+    backgroundColor: '#c9a063', alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  fabText: { color: '#0a0a0a', fontSize: 30, fontWeight: '300', marginTop: -2 },
+  chooserOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
+  chooser: {
+    backgroundColor: '#111',
+    borderTopLeftRadius: 20, borderTopRightRadius: 20,
+    borderTopWidth: 1, borderColor: '#222', padding: 12, paddingBottom: 34,
+  },
+  chooserItem: {
+    paddingVertical: 15, paddingHorizontal: 16,
+    borderRadius: 12, marginBottom: 4,
+  },
+  chooserItemText: { color: '#e8e8e8', fontSize: 16, fontWeight: '600' },
+  chooserItemSub: { color: '#555', fontSize: 12, marginTop: 3 },
 
   centered: {
     flex: 1,
