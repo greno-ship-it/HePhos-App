@@ -1,13 +1,31 @@
-// MyJob — stub (P1.1). Renders the depth-shaped job packet already cached in the
-// Work Packet: scope (price bytes only if the caller's depth carries them), the
-// depth-shaped client card, and the scheduled team. P1.2 replaces this with the
-// live /projects/{id}/field-context envelope (tasks, blockers, questions, protocol).
+// MyJob (P1.2) — the field-context panel host. Renders the cached job packet
+// instantly (offline-first), then fetches the live /projects/{id}/field-context and
+// enriches with tasks / blockers / questions + fresher scope/client/team/protocol.
 //
-// It reads ONLY what the server already shaped — the floor never receives price or
-// contact bytes it isn't entitled to, so this screen can't leak them.
+// Doctrine: the cached job is readable offline forever; the live context only adds
+// when online. Writes (task status, raise blocker, ask question) require connectivity
+// and fail honestly. Depth shaping is done server-side — this screen only displays
+// what it's given, so it can't leak price/contact bytes the caller isn't entitled to.
 
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { AuthError } from '../lib/api';
 import type { JobPacket, ScheduleEntry } from '../lib/packet';
+import {
+  createBlocker,
+  createQuestion,
+  fetchFieldContext,
+  patchTaskStatus,
+} from '../lib/fieldContext';
+import type { FCBlocker, FCQuestion, FCTask, FieldContext } from '../lib/fieldContext';
 
 interface Props {
   job: JobPacket;
@@ -15,15 +33,123 @@ interface Props {
   onBack: () => void;
 }
 
+type FCState = 'loading' | 'live' | 'offline';
+
+const NEXT_STATUS: Record<string, string> = {
+  open: 'in_progress',
+  in_progress: 'blocked',
+  blocked: 'done',
+  done: 'open',
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  open: 'Open',
+  in_progress: 'In progress',
+  blocked: 'Blocked',
+  done: 'Done',
+};
+
+const STATUS_COLOR: Record<string, string> = {
+  open: '#8a8a8a',
+  in_progress: '#4ea1ff',
+  blocked: '#e0803a',
+  done: '#5db55d',
+};
+
 function money(v: number | null | undefined): string {
   if (v == null) return '—';
   return `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 }
 
 export function MyJobScreen({ job, entry, onBack }: Props) {
-  const card = job.client_card;
-  const scope = job.scope;
+  const [fcState, setFcState] = useState<FCState>('loading');
+  const [fc, setFc] = useState<FieldContext | null>(null);
+  const [busyTask, setBusyTask] = useState<string | null>(null);
+  const [rowError, setRowError] = useState('');
+
+  const [blockerText, setBlockerText] = useState('');
+  const [questionText, setQuestionText] = useState('');
+  const [submitting, setSubmitting] = useState<'blocker' | 'question' | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const data = await fetchFieldContext(job.project_id);
+        if (cancelled) return;
+        setFc(data);
+        setFcState('live');
+      } catch {
+        if (cancelled) return;
+        // Offline (or auth) — fall back to the cached job packet.
+        setFcState('offline');
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [job.project_id]);
+
+  // Prefer live context, fall back to the cached job packet for the static panels.
+  const scope = fc?.scope ?? job.scope;
+  const card = fc?.client_card ?? job.client_card;
+  const team = fc?.team ?? job.team;
+  const protocol = fc?.site_protocol ?? (job.site_protocol as FieldContext['site_protocol']);
   const hasPrice = scope.contract_value != null || scope.contract_type != null;
+  const canChange = fc?.can_change_task_status ?? false;
+
+  async function cycleTask(task: FCTask) {
+    if (!canChange || busyTask) return;
+    const next = NEXT_STATUS[task.status] ?? 'open';
+    setBusyTask(task.id);
+    setRowError('');
+    try {
+      const updated = await patchTaskStatus(task.id, next);
+      setFc((prev) =>
+        prev ? { ...prev, tasks: prev.tasks.map((t) => (t.id === task.id ? updated : t)) } : prev,
+      );
+    } catch (e) {
+      setRowError(
+        e instanceof AuthError ? 'Session expired — sign out and back in.'
+        : e instanceof Error ? e.message : 'Could not update status.',
+      );
+    } finally {
+      setBusyTask(null);
+    }
+  }
+
+  async function submitBlocker() {
+    const text = blockerText.trim();
+    if (!text || submitting) return;
+    setSubmitting('blocker');
+    setRowError('');
+    try {
+      const created = await createBlocker(job.project_id, text);
+      setFc((prev) => (prev ? { ...prev, blockers: [created, ...prev.blockers] } : prev));
+      setBlockerText('');
+    } catch (e) {
+      setRowError(e instanceof Error ? e.message : 'Could not raise blocker.');
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+  async function submitQuestion() {
+    const text = questionText.trim();
+    if (!text || submitting) return;
+    setSubmitting('question');
+    setRowError('');
+    try {
+      const created = await createQuestion(job.project_id, text);
+      setFc((prev) => (prev ? { ...prev, questions: [created, ...prev.questions] } : prev));
+      setQuestionText('');
+    } catch (e) {
+      setRowError(e instanceof Error ? e.message : 'Could not send question.');
+    } finally {
+      setSubmitting(null);
+    }
+  }
 
   return (
     <View style={s.root}>
@@ -34,10 +160,12 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
         <Text style={s.stub}>MY JOB</Text>
       </View>
 
-      <ScrollView contentContainerStyle={s.body}>
+      <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
         {/* Identity */}
-        <Text style={s.jobName}>{job.name ?? 'Untitled project'}</Text>
-        {job.project_number ? <Text style={s.projNo}>#{job.project_number}</Text> : null}
+        <Text style={s.jobName}>{fc?.name ?? job.name ?? 'Untitled project'}</Text>
+        {(fc?.project_number ?? job.project_number) ? (
+          <Text style={s.projNo}>#{fc?.project_number ?? job.project_number}</Text>
+        ) : null}
         {entry?.start_datetime ? (
           <Text style={s.when}>
             {new Date(entry.start_datetime).toLocaleString([], {
@@ -45,6 +173,12 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
               hour: 'numeric', minute: '2-digit',
             })}
           </Text>
+        ) : null}
+
+        {fcState === 'offline' ? (
+          <View style={s.offlineChip}>
+            <Text style={s.offlineChipText}>Offline — showing your last synced job.</Text>
+          </View>
         ) : null}
 
         {/* Scope */}
@@ -59,7 +193,7 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
           ) : null}
         </View>
 
-        {/* Client card */}
+        {/* Client */}
         {card ? (
           <View style={s.panel}>
             <Text style={s.panelLabel}>Client</Text>
@@ -74,32 +208,175 @@ export function MyJobScreen({ job, entry, onBack }: Props) {
           </View>
         ) : null}
 
+        {/* Tasks */}
+        <View style={s.panel}>
+          <Text style={s.panelLabel}>Tasks</Text>
+          {fcState === 'loading' ? (
+            <ActivityIndicator color="#c9a063" style={{ marginVertical: 10 }} />
+          ) : !fc ? (
+            <Text style={s.needConn}>Reconnect to see tasks.</Text>
+          ) : fc.tasks.length === 0 ? (
+            <Text style={s.emptyLine}>No tasks yet.</Text>
+          ) : (
+            fc.tasks.map((t: FCTask) => (
+              <Pressable
+                key={t.id}
+                style={s.taskRow}
+                onPress={() => cycleTask(t)}
+                disabled={!canChange || !!busyTask}
+              >
+                <View style={s.taskMain}>
+                  <Text style={[s.taskTitle, t.status === 'done' && s.taskDone]}>{t.title}</Text>
+                  {t.description ? <Text style={s.taskDesc}>{t.description}</Text> : null}
+                </View>
+                {busyTask === t.id ? (
+                  <ActivityIndicator color="#c9a063" />
+                ) : (
+                  <View style={[s.statusPill, { borderColor: STATUS_COLOR[t.status] ?? '#555' }]}>
+                    <Text style={[s.statusPillText, { color: STATUS_COLOR[t.status] ?? '#888' }]}>
+                      {STATUS_LABEL[t.status] ?? t.status}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            ))
+          )}
+          {fc && !canChange ? (
+            <Text style={s.readonlyNote}>Status is set by a crew leader.</Text>
+          ) : fc && canChange && fc.tasks.length > 0 ? (
+            <Text style={s.readonlyNote}>Tap a task to advance its status.</Text>
+          ) : null}
+        </View>
+
+        {/* Blockers */}
+        <View style={s.panel}>
+          <Text style={s.panelLabel}>Blockers</Text>
+          {fc ? (
+            fc.blockers.length === 0 ? (
+              <Text style={s.emptyLine}>No blockers.</Text>
+            ) : (
+              fc.blockers.map((b: FCBlocker) => (
+                <View key={b.id} style={s.itemRow}>
+                  <Text style={[s.itemDot, b.status === 'resolved' && s.itemDotResolved]}>
+                    {b.status === 'resolved' ? '✓' : '▲'}
+                  </Text>
+                  <Text style={[s.itemText, b.status === 'resolved' && s.taskDone]}>
+                    {b.description}
+                  </Text>
+                </View>
+              ))
+            )
+          ) : (
+            <Text style={s.needConn}>Reconnect to raise or view blockers.</Text>
+          )}
+          {fc ? (
+            <View style={s.inputRow}>
+              <TextInput
+                style={s.input}
+                value={blockerText}
+                onChangeText={setBlockerText}
+                placeholder="Raise a blocker…"
+                placeholderTextColor="#444"
+                multiline
+              />
+              <Pressable
+                style={[s.sendBtn, (!blockerText.trim() || submitting) && s.sendBtnDisabled]}
+                onPress={submitBlocker}
+                disabled={!blockerText.trim() || !!submitting}
+              >
+                {submitting === 'blocker'
+                  ? <ActivityIndicator color="#0a0a0a" size="small" />
+                  : <Text style={s.sendBtnText}>Raise</Text>}
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Questions */}
+        <View style={s.panel}>
+          <Text style={s.panelLabel}>Questions</Text>
+          {fc ? (
+            fc.questions.length === 0 ? (
+              <Text style={s.emptyLine}>No open questions.</Text>
+            ) : (
+              fc.questions.map((q: FCQuestion) => (
+                <View key={q.id} style={s.itemRow}>
+                  <Text style={[s.itemDot, q.status === 'answered' && s.itemDotResolved]}>
+                    {q.status === 'answered' ? '✓' : '?'}
+                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.itemText}>{q.body}</Text>
+                    {q.answer ? <Text style={s.answerText}>{q.answer}</Text> : null}
+                  </View>
+                </View>
+              ))
+            )
+          ) : (
+            <Text style={s.needConn}>Reconnect to ask or view questions.</Text>
+          )}
+          {fc ? (
+            <View style={s.inputRow}>
+              <TextInput
+                style={s.input}
+                value={questionText}
+                onChangeText={setQuestionText}
+                placeholder="Ask the office…"
+                placeholderTextColor="#444"
+                multiline
+              />
+              <Pressable
+                style={[s.sendBtn, (!questionText.trim() || submitting) && s.sendBtnDisabled]}
+                onPress={submitQuestion}
+                disabled={!questionText.trim() || !!submitting}
+              >
+                {submitting === 'question'
+                  ? <ActivityIndicator color="#0a0a0a" size="small" />
+                  : <Text style={s.sendBtnText}>Ask</Text>}
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
         {/* Team */}
-        {job.team.length > 0 ? (
+        {team.length > 0 ? (
           <View style={s.panel}>
             <Text style={s.panelLabel}>Team</Text>
-            {job.team.map((m) => (
-              <View key={m.employee_id} style={s.teamRow}>
-                <Text style={s.teamName}>{m.name ?? '—'}</Text>
-                {m.position ? <Text style={s.teamPos}>{m.position}</Text> : null}
+            {team.map((mMember) => (
+              <View key={mMember.employee_id} style={s.teamRow}>
+                <Text style={s.teamName}>{mMember.name ?? '—'}</Text>
+                {mMember.position ? <Text style={s.teamPos}>{mMember.position}</Text> : null}
               </View>
             ))}
           </View>
         ) : null}
 
-        {/* Site protocol — placeholder until P1.2 wires property protocol in */}
-        <View style={[s.panel, s.panelMuted]}>
+        {/* Site protocol — now real (property known_conditions / jurisdiction / utilities) */}
+        <View style={[s.panel, !protocol && s.panelMuted]}>
           <Text style={s.panelLabel}>Site protocol</Text>
-          <Text style={s.deferred}>
-            {job.site_protocol
-              ? String(job.site_protocol)
-              : 'No site protocol on file yet.'}
-          </Text>
+          {protocol ? (
+            <>
+              {protocol.known_conditions ? (
+                <Text style={s.protoLine}>
+                  <Text style={s.protoKey}>Known conditions  </Text>{protocol.known_conditions}
+                </Text>
+              ) : null}
+              {protocol.jurisdiction ? (
+                <Text style={s.protoLine}>
+                  <Text style={s.protoKey}>Jurisdiction  </Text>{protocol.jurisdiction}
+                </Text>
+              ) : null}
+              {protocol.utility_providers ? (
+                <Text style={s.protoLine}>
+                  <Text style={s.protoKey}>Utilities  </Text>{protocol.utility_providers}
+                </Text>
+              ) : null}
+            </>
+          ) : (
+            <Text style={s.deferred}>No site protocol on file for this job.</Text>
+          )}
         </View>
 
-        <Text style={s.footerNote}>
-          Tasks, blockers and questions arrive with the field context in P1.2.
-        </Text>
+        {rowError ? <Text style={s.rowError}>{rowError}</Text> : null}
       </ScrollView>
     </View>
   );
@@ -119,26 +396,28 @@ const s = StyleSheet.create({
   backBtn: { paddingVertical: 4, paddingRight: 8 },
   backText: { color: '#4ea1ff', fontSize: 15 },
   stub: { fontSize: 10, fontWeight: '700', color: '#c9a063', letterSpacing: 3 },
-  body: { padding: 20, paddingBottom: 48 },
+  body: { padding: 20, paddingBottom: 64 },
   jobName: { fontSize: 24, fontWeight: '700', color: '#e8e8e8', letterSpacing: 0.2 },
   projNo: { fontSize: 12, color: '#555', marginTop: 3 },
   when: { fontSize: 13, color: '#4ea1ff', marginTop: 8 },
+
+  offlineChip: {
+    marginTop: 12,
+    backgroundColor: '#0a1420',
+    borderWidth: 1, borderColor: '#1d3a5c',
+    borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12,
+  },
+  offlineChipText: { color: '#7db3e8', fontSize: 12 },
+
   panel: {
     backgroundColor: '#0e0e0e',
-    borderWidth: 1,
-    borderColor: '#1a1a1a',
-    borderRadius: 14,
-    padding: 16,
-    marginTop: 16,
+    borderWidth: 1, borderColor: '#1a1a1a',
+    borderRadius: 14, padding: 16, marginTop: 16,
   },
   panelMuted: { opacity: 0.75 },
   panelLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#555',
-    letterSpacing: 1.5,
-    textTransform: 'uppercase',
-    marginBottom: 10,
+    fontSize: 10, fontWeight: '700', color: '#555',
+    letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 10,
   },
   scopeDesc: { fontSize: 15, color: '#cfcfcf', lineHeight: 22 },
   priceRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 12, gap: 10 },
@@ -146,16 +425,61 @@ const s = StyleSheet.create({
   priceType: { fontSize: 12, color: '#666', textTransform: 'uppercase', letterSpacing: 1 },
   clientName: { fontSize: 17, fontWeight: '600', color: '#e8e8e8', marginBottom: 4 },
   clientLine: { fontSize: 14, color: '#888', lineHeight: 21 },
+
+  // Tasks
+  needConn: { fontSize: 13, color: '#555', lineHeight: 20 },
+  emptyLine: { fontSize: 14, color: '#555' },
+  taskRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#161616', gap: 12,
+  },
+  taskMain: { flex: 1 },
+  taskTitle: { fontSize: 15, color: '#d8d8d8', lineHeight: 20 },
+  taskDone: { color: '#4a4a4a', textDecorationLine: 'line-through' },
+  taskDesc: { fontSize: 12, color: '#5a5a5a', marginTop: 2 },
+  statusPill: {
+    borderWidth: 1, borderRadius: 20, paddingVertical: 4, paddingHorizontal: 10,
+  },
+  statusPillText: { fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
+  readonlyNote: { fontSize: 11, color: '#3a3a3a', marginTop: 10, fontStyle: 'italic' },
+
+  // Blockers / questions
+  itemRow: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#161616',
+  },
+  itemDot: { fontSize: 13, color: '#e0803a', marginTop: 1, width: 16, textAlign: 'center' },
+  itemDotResolved: { color: '#5db55d' },
+  itemText: { flex: 1, fontSize: 14, color: '#bfbfbf', lineHeight: 20 },
+  answerText: { fontSize: 13, color: '#7db3e8', marginTop: 4, lineHeight: 19 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 12 },
+  input: {
+    flex: 1,
+    backgroundColor: '#0a0a0a',
+    borderWidth: 1, borderColor: '#242424', borderRadius: 10,
+    paddingHorizontal: 12, paddingVertical: 9,
+    color: '#e0e0e0', fontSize: 14, maxHeight: 92,
+  },
+  sendBtn: {
+    backgroundColor: '#c9a063', borderRadius: 10,
+    paddingHorizontal: 16, height: 38, minWidth: 60,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  sendBtnDisabled: { opacity: 0.4 },
+  sendBtnText: { color: '#0a0a0a', fontWeight: '800', fontSize: 13, letterSpacing: 0.5 },
+
+  // Team
   teamRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#161616',
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#161616',
   },
   teamName: { fontSize: 15, color: '#cfcfcf' },
   teamPos: { fontSize: 11, color: '#555', letterSpacing: 1, textTransform: 'uppercase' },
+
+  // Protocol
+  protoLine: { fontSize: 14, color: '#bfbfbf', lineHeight: 22, marginBottom: 4 },
+  protoKey: { color: '#666', fontSize: 11, textTransform: 'uppercase', letterSpacing: 1 },
   deferred: { fontSize: 13, color: '#555', lineHeight: 20 },
-  footerNote: { fontSize: 12, color: '#3a3a3a', marginTop: 24, textAlign: 'center', lineHeight: 18 },
+
+  rowError: { color: '#e05555', fontSize: 13, marginTop: 16, textAlign: 'center' },
 });
