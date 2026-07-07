@@ -1,0 +1,228 @@
+// PunchCard — Band 1 of the PRO home. Self-contained clock in/out that reuses
+// /time-entries/active + clock-in/out, surfacing the scheduled job for context.
+//
+// Network-dependent by design: the punch is a live write, so when offline it shows
+// an honest "unavailable" state rather than a stale button (offline doctrine —
+// capture/writes pause honestly). Clock-in/out derive the employee from the Arbor
+// token server-side; the active lookup needs the employee id from the packet.
+
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AuthError, authedFetch } from '../lib/api';
+
+interface ActiveEntry {
+  id: string;
+  clock_in: string; // ISO 8601
+}
+
+type PunchState = 'loading' | 'clocked_out' | 'clocked_in' | 'offline' | 'error';
+
+interface Props {
+  employeeId: string;
+  jobLabel?: string | null; // e.g. today's scheduled job name, for context
+}
+
+function fmtElapsed(clockInIso: string): string {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(clockInIso).getTime()) / 60_000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h === 0 ? `${m}m` : `${h}h ${m.toString().padStart(2, '0')}m`;
+}
+
+function fmtTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+export function PunchCard({ employeeId, jobLabel }: Props) {
+  const [state, setState] = useState<PunchState>('loading');
+  const [active, setActive] = useState<ActiveEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [elapsed, setElapsed] = useState('');
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await authedFetch(`/time-entries/active?employee_id=${employeeId}`);
+        if (cancelled) return;
+        if (!res.ok) {
+          setState('clocked_out');
+          return;
+        }
+        const { active_entry } = (await res.json()) as { active_entry: ActiveEntry | null };
+        if (cancelled) return;
+        if (active_entry) {
+          setActive(active_entry);
+          setState('clocked_in');
+        } else {
+          setState('clocked_out');
+        }
+      } catch (e) {
+        if (cancelled) return;
+        // Network failure → the clock is simply unavailable offline (honest state).
+        setState(e instanceof AuthError ? 'error' : 'offline');
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [employeeId]);
+
+  useEffect(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (state === 'clocked_in' && active) {
+      setElapsed(fmtElapsed(active.clock_in));
+      timerRef.current = setInterval(() => setElapsed(fmtElapsed(active.clock_in)), 30_000);
+    }
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [state, active]);
+
+  async function handleClockIn() {
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await authedFetch('/time-entries/clock-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        setActionError(String(body.detail ?? `Clock-in failed (${res.status})`));
+        return;
+      }
+      setActive((await res.json()) as ActiveEntry);
+      setState('clocked_in');
+    } catch (e) {
+      setActionError(
+        e instanceof AuthError ? 'Session expired — sign out and back in.'
+        : 'Offline — can’t clock in right now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClockOut() {
+    if (!active) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await authedFetch(`/time-entries/${active.id}/clock-out`, { method: 'POST' });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        setActionError(String(body.detail ?? `Clock-out failed (${res.status})`));
+        return;
+      }
+      setActive(null);
+      setState('clocked_out');
+    } catch (e) {
+      setActionError(
+        e instanceof AuthError ? 'Session expired — sign out and back in.'
+        : 'Offline — can’t clock out right now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isIn = state === 'clocked_in';
+
+  return (
+    <View style={[s.card, isIn && s.cardLive]}>
+      <View style={s.headerRow}>
+        <Text style={[s.status, isIn && s.statusLive]}>
+          {state === 'clocked_in' ? 'CLOCKED IN'
+            : state === 'offline' ? 'CLOCK OFFLINE'
+            : state === 'error' ? 'CLOCK ERROR'
+            : 'NOT CLOCKED IN'}
+        </Text>
+        {isIn && active ? <Text style={s.since}>since {fmtTime(active.clock_in)}</Text> : null}
+      </View>
+
+      {jobLabel ? <Text style={s.jobLabel} numberOfLines={1}>{jobLabel}</Text> : null}
+
+      {state === 'loading' ? (
+        <ActivityIndicator color="#c9a063" style={{ marginVertical: 18 }} />
+      ) : state === 'offline' ? (
+        <Text style={s.offlineNote}>Reconnect to clock in or out.</Text>
+      ) : state === 'error' ? (
+        <Text style={s.offlineNote}>Session expired — sign out and back in.</Text>
+      ) : isIn && active ? (
+        <>
+          <Text style={s.elapsed}>{elapsed}</Text>
+          <Pressable
+            style={[s.btn, s.btnOut, busy && s.btnDisabled]}
+            onPress={handleClockOut}
+            disabled={busy}
+          >
+            {busy ? <ActivityIndicator color="#e05555" /> : <Text style={s.btnOutText}>CLOCK OUT</Text>}
+          </Pressable>
+        </>
+      ) : (
+        <Pressable
+          style={[s.btn, s.btnIn, busy && s.btnDisabled]}
+          onPress={handleClockIn}
+          disabled={busy}
+        >
+          {busy ? <ActivityIndicator color="#0a0a0a" /> : <Text style={s.btnInText}>CLOCK IN</Text>}
+        </Pressable>
+      )}
+
+      {actionError ? <Text style={s.actionErr}>{actionError}</Text> : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: {
+    backgroundColor: '#0e0e0e',
+    borderWidth: 1,
+    borderColor: '#1c1c1c',
+    borderRadius: 16,
+    padding: 20,
+  },
+  cardLive: { borderColor: '#2a2410', backgroundColor: '#100d06' },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  status: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#3a3a3a',
+    letterSpacing: 2,
+    textTransform: 'uppercase',
+  },
+  statusLive: { color: '#c9a063' },
+  since: { fontSize: 12, color: '#666' },
+  jobLabel: { fontSize: 13, color: '#8a8a8a', marginTop: 6 },
+  elapsed: {
+    fontSize: 46,
+    fontWeight: '200',
+    color: '#e8e8e8',
+    letterSpacing: -1,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  offlineNote: { fontSize: 13, color: '#555', marginTop: 12, marginBottom: 4 },
+  btn: {
+    height: 60,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+  },
+  btnIn: { backgroundColor: '#c9a063' },
+  btnOut: { backgroundColor: '#140808', borderWidth: 1, borderColor: '#3d1a1a' },
+  btnDisabled: { opacity: 0.45 },
+  btnInText: { fontSize: 15, fontWeight: '800', color: '#0a0a0a', letterSpacing: 2.5 },
+  btnOutText: { fontSize: 15, fontWeight: '800', color: '#e05555', letterSpacing: 2.5 },
+  actionErr: { color: '#e05555', fontSize: 12, textAlign: 'center', marginTop: 12 },
+});

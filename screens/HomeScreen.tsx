@@ -1,0 +1,307 @@
+// HomeScreen — the PRO surface home (P1.1). Three bands over the cached Work Packet:
+//   Band 1  PunchCard        — live clock in/out, scheduled-job aware
+//   Band 2  Assignment cards — today or this week (Day/Week toggle), tap → MyJob
+//   Band 3  Feed             — empty-state placeholder (P1.4 fills it)
+//
+// Data comes from loadPacket(fetchPacket, packetStorage): network-first, cache-fallback.
+// A cache render shows an offline banner; a lapsed offline grant shows the pause banner.
+// Cached data is readable forever — an offline first-run with no cache is the only
+// truly empty state.
+
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { fetchPacket } from '../lib/api';
+import { grantExpired, loadPacket } from '../lib/packet';
+import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/packet';
+import { packetStorage } from '../lib/packetCache';
+import { MyJobScreen } from './MyJobScreen';
+import { PunchCard } from './PunchCard';
+
+type LoadState = 'loading' | 'ready' | 'empty' | 'error';
+type Range = 'day' | 'week';
+
+function fmtEntryTime(entry: ScheduleEntry): string {
+  if (!entry.start_datetime) return '';
+  return new Date(entry.start_datetime).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function fmtEntryDay(entry: ScheduleEntry): string {
+  if (!entry.start_datetime) return '';
+  return new Date(entry.start_datetime).toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export function HomeScreen() {
+  const [state, setState] = useState<LoadState>('loading');
+  const [packet, setPacket] = useState<WorkPacket | null>(null);
+  const [source, setSource] = useState<PacketSource>('none');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [range, setRange] = useState<Range>('day');
+  const [openJob, setOpenJob] = useState<{ job: JobPacket; entry: ScheduleEntry | null } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      const result = await loadPacket(fetchPacket, packetStorage);
+      if (cancelled) return;
+      setSource(result.source);
+      if (result.packet) {
+        setPacket(result.packet);
+        setState('ready');
+      } else {
+        // No network AND nothing cached — the only genuinely empty state.
+        setErrorMsg(result.error ?? 'Could not load your work packet.');
+        setState('empty');
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ── Job routing ──────────────────────────────────────────────────────────────
+  if (openJob) {
+    return <MyJobScreen job={openJob.job} entry={openJob.entry} onBack={() => setOpenJob(null)} />;
+  }
+
+  if (state === 'loading') {
+    return (
+      <View style={s.centered}>
+        <ActivityIndicator color="#c9a063" size="large" />
+        <Text style={s.loadingLabel}>Loading your day…</Text>
+      </View>
+    );
+  }
+
+  if (state === 'empty') {
+    return (
+      <View style={s.centered}>
+        <Text style={s.proLabel}>PRO</Text>
+        <Text style={s.emptyTitle}>No work packet yet</Text>
+        <Text style={s.emptyBody}>
+          You’re offline and nothing is cached yet.{'\n'}
+          Reconnect once to download your schedule — after that it’s readable offline.
+        </Text>
+      </View>
+    );
+  }
+
+  const p = packet!;
+  const entries = range === 'day' ? p.schedule.today : p.schedule.week;
+  const jobsByProject = new Map<string, JobPacket>();
+  for (const j of p.jobs) jobsByProject.set(j.project_id, j);
+  const todaysFirstJob =
+    p.schedule.today.length > 0 && p.schedule.today[0].project_id
+      ? jobsByProject.get(p.schedule.today[0].project_id ?? '')
+      : undefined;
+
+  const offline = source === 'cache';
+  const grantDead = grantExpired(p.offline_grant);
+
+  function openEntry(entry: ScheduleEntry) {
+    if (!entry.project_id) return;
+    const job = jobsByProject.get(entry.project_id);
+    if (job) setOpenJob({ job, entry });
+  }
+
+  return (
+    <ScrollView style={s.root} contentContainerStyle={s.content}>
+      {/* Banners */}
+      {offline ? (
+        <View style={[s.banner, s.bannerOffline]}>
+          <Text style={s.bannerText}>Offline — showing your last synced day.</Text>
+        </View>
+      ) : null}
+      {grantDead ? (
+        <View style={[s.banner, s.bannerGrant]}>
+          <Text style={s.bannerTextWarn}>
+            Offline access expired — reconnect to keep capturing.
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Band 1 — Punch */}
+      <PunchCard
+        employeeId={p.employee_id}
+        jobLabel={todaysFirstJob?.name ?? p.schedule.today[0]?.title ?? null}
+      />
+
+      {/* Band 2 — Assignments */}
+      <View style={s.bandHeader}>
+        <Text style={s.bandTitle}>Assignments</Text>
+        <View style={s.toggle}>
+          {(['day', 'week'] as Range[]).map((r) => (
+            <Pressable
+              key={r}
+              style={[s.toggleBtn, range === r && s.toggleBtnActive]}
+              onPress={() => setRange(r)}
+            >
+              <Text style={[s.toggleText, range === r && s.toggleTextActive]}>
+                {r === 'day' ? 'Today' : 'Week'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      {entries.length === 0 ? (
+        <View style={s.emptyCard}>
+          <Text style={s.emptyCardText}>
+            {range === 'day' ? 'Nothing scheduled today.' : 'Nothing scheduled this week.'}
+          </Text>
+        </View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.cardRow}
+        >
+          {entries.map((entry) => {
+            const job = entry.project_id ? jobsByProject.get(entry.project_id) : undefined;
+            const tappable = !!job;
+            return (
+              <Pressable
+                key={entry.id}
+                style={[s.assignCard, tappable && s.assignCardTappable]}
+                onPress={() => openEntry(entry)}
+                disabled={!tappable}
+              >
+                <Text style={s.assignTime}>
+                  {range === 'week' ? fmtEntryDay(entry) : fmtEntryTime(entry)}
+                </Text>
+                <Text style={s.assignName} numberOfLines={2}>
+                  {job?.name ?? entry.title ?? 'Assignment'}
+                </Text>
+                {entry.team_label ? (
+                  <Text style={s.assignTeam} numberOfLines={1}>{entry.team_label}</Text>
+                ) : null}
+                {tappable ? <Text style={s.assignChevron}>Open ›</Text> : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      {/* Band 3 — Feed */}
+      <View style={s.bandHeader}>
+        <Text style={s.bandTitle}>Feed</Text>
+      </View>
+      <View style={s.emptyCard}>
+        <Text style={s.emptyCardText}>Your crew feed will appear here.</Text>
+        <Text style={s.emptyCardHint}>Rooms, alerts and acknowledgements arrive in P1.4.</Text>
+      </View>
+
+      <Text style={s.syncNote}>
+        {offline ? 'Last synced ' : 'Synced '}
+        {new Date(p.generated_at).toLocaleString([], {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        })}
+      </Text>
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0a0a0a' },
+  content: { padding: 18, paddingBottom: 40 },
+
+  centered: {
+    flex: 1,
+    backgroundColor: '#0a0a0a',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+  },
+  loadingLabel: { color: '#555', fontSize: 13, marginTop: 14, letterSpacing: 0.5 },
+  proLabel: {
+    fontSize: 10, fontWeight: '700', color: '#c9a063',
+    letterSpacing: 3, textTransform: 'uppercase', marginBottom: 12,
+  },
+  emptyTitle: { fontSize: 18, fontWeight: '600', color: '#888', marginBottom: 10 },
+  emptyBody: { fontSize: 14, color: '#444', textAlign: 'center', lineHeight: 22 },
+
+  // Banners
+  banner: {
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+  },
+  bannerOffline: { backgroundColor: '#0a1420', borderColor: '#1d3a5c' },
+  bannerGrant: { backgroundColor: '#1a1206', borderColor: '#4a3410' },
+  bannerText: { fontSize: 12, color: '#7db3e8', letterSpacing: 0.3 },
+  bannerTextWarn: { fontSize: 12, color: '#d6a94e', letterSpacing: 0.3 },
+
+  // Band headers
+  bandHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 26,
+    marginBottom: 12,
+  },
+  bandTitle: {
+    fontSize: 12, fontWeight: '700', color: '#777',
+    letterSpacing: 1.5, textTransform: 'uppercase',
+  },
+
+  // Day/Week toggle
+  toggle: {
+    flexDirection: 'row',
+    backgroundColor: '#0e0e0e',
+    borderWidth: 1, borderColor: '#1c1c1c',
+    borderRadius: 9,
+    padding: 2,
+  },
+  toggleBtn: { paddingVertical: 5, paddingHorizontal: 14, borderRadius: 7 },
+  toggleBtnActive: { backgroundColor: '#1a2634' },
+  toggleText: { fontSize: 12, color: '#555', letterSpacing: 0.3 },
+  toggleTextActive: { color: '#4ea1ff', fontWeight: '600' },
+
+  // Assignment cards
+  cardRow: { gap: 12, paddingRight: 6 },
+  assignCard: {
+    width: 180,
+    backgroundColor: '#0e0e0e',
+    borderWidth: 1, borderColor: '#1a1a1a',
+    borderRadius: 14,
+    padding: 16,
+    minHeight: 132,
+    justifyContent: 'flex-start',
+  },
+  assignCardTappable: { borderColor: '#242424' },
+  assignTime: { fontSize: 12, color: '#4ea1ff', letterSpacing: 0.3, marginBottom: 8 },
+  assignName: { fontSize: 16, fontWeight: '600', color: '#e0e0e0', lineHeight: 21 },
+  assignTeam: { fontSize: 12, color: '#666', marginTop: 8 },
+  assignChevron: { fontSize: 12, color: '#c9a063', marginTop: 'auto', paddingTop: 12 },
+
+  // Empty cards
+  emptyCard: {
+    backgroundColor: '#0c0c0c',
+    borderWidth: 1, borderColor: '#161616',
+    borderRadius: 14,
+    padding: 18,
+  },
+  emptyCardText: { fontSize: 14, color: '#666' },
+  emptyCardHint: { fontSize: 12, color: '#3a3a3a', marginTop: 6, lineHeight: 17 },
+
+  syncNote: {
+    fontSize: 11, color: '#333', textAlign: 'center',
+    marginTop: 28, letterSpacing: 0.3,
+  },
+});

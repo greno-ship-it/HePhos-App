@@ -11,10 +11,10 @@ import {
 } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { clearLastSurface, getLastSurface, setLastSurface } from '../lib/prefs';
+import { HomeScreen } from './HomeScreen';
 import { CivicScreen } from './surfaces/CivicScreen';
 import { DigitalHomeScreen } from './surfaces/DigitalHomeScreen';
 import { MetisScreen } from './surfaces/MetisScreen';
-import { ProScreen } from './surfaces/ProScreen';
 
 interface WhoamiResponse {
   auth_source: string;
@@ -34,7 +34,7 @@ const SURFACE_LABEL: Record<string, string> = {
 function SurfaceContent({ surface }: { surface: string }) {
   switch (surface) {
     case 'digital_home': return <DigitalHomeScreen />;
-    case 'pro':          return <ProScreen />;
+    case 'pro':          return <HomeScreen />;   // P1.1: PRO home (was ProScreen)
     case 'civic':        return <CivicScreen />;
     case 'metis':        return <MetisScreen />;
     default:

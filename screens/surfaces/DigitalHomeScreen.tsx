@@ -112,8 +112,9 @@ function PropertyRecordPage({ property }: { property: PropertyRecord }) {
     ['Status', property.status],
   ];
 
-  // Only show optional fields if the value is non-null / non-empty
-  const optional: Array<[string, unknown]> = [
+  // Only show optional fields if the value is non-null / non-empty.
+  // Cast the literal to the tuple type first — Array.filter widens tuples to unknown[].
+  const optional: Array<[string, unknown]> = ([
     ['Structure Type', property.structure_type],
     ['Occupancy Type', property.occupancy_type],
     ['Stories', property['stories']],
@@ -125,7 +126,7 @@ function PropertyRecordPage({ property }: { property: PropertyRecord }) {
     ['Roof Type', property['roof_type']],
     ['Lot Size', property['lot_size_sqft'] != null ? `${property['lot_size_sqft']} sq ft` : null],
     ['Jurisdiction', property['jurisdiction']],
-  ].filter(([, v]) => v != null && v !== '');
+  ] as Array<[string, unknown]>).filter(([, v]) => v != null && v !== '');
 
   return (
     <>

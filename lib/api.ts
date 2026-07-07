@@ -122,3 +122,16 @@ export async function authedFetch(
   }
   return retried;
 }
+
+// ── Work Packet ─────────────────────────────────────────────────────────────
+// Fetch the caller's Work Packet (schedule + jobs + capabilities + offline grant).
+// Passed as the fetchFn to loadPacket(); a thrown error (network down / auth) is
+// what triggers the cache fallback. Re-imported type kept local to avoid coupling
+// api.ts to the packet module's other exports.
+export async function fetchPacket(): Promise<import('./packet').WorkPacket> {
+  const res = await authedFetch('/sync/packet');
+  if (!res.ok) {
+    throw new Error(`/sync/packet returned ${res.status}`);
+  }
+  return (await res.json()) as import('./packet').WorkPacket;
+}
