@@ -194,6 +194,7 @@ export function HomeScreen() {
       <PunchCard
         employeeId={p.employee_id}
         jobLabel={todaysFirstJob?.name ?? p.schedule.today[0]?.title ?? null}
+        projectId={todaysFirstJob?.project_id ?? p.schedule.today[0]?.project_id ?? null}
       />
 
       {/* Band 2 — Assignments */}

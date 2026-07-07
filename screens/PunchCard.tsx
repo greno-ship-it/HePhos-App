@@ -19,7 +19,8 @@ type PunchState = 'loading' | 'clocked_out' | 'clocked_in' | 'offline' | 'error'
 
 interface Props {
   employeeId: string;
-  jobLabel?: string | null; // e.g. today's scheduled job name, for context
+  jobLabel?: string | null;   // e.g. today's scheduled job name, for context
+  projectId?: string | null;  // today's scheduled project — attributes the punch to a job
 }
 
 function fmtElapsed(clockInIso: string): string {
@@ -33,7 +34,7 @@ function fmtTime(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-export function PunchCard({ employeeId, jobLabel }: Props) {
+export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   const [state, setState] = useState<PunchState>('loading');
   const [active, setActive] = useState<ActiveEntry | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,7 +90,8 @@ export function PunchCard({ employeeId, jobLabel }: Props) {
       const res = await authedFetch('/time-entries/clock-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        // Attribute the punch to today's scheduled job (server also derives as a fallback).
+        body: JSON.stringify(projectId ? { project_id: projectId } : {}),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
