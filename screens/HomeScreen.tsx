@@ -25,7 +25,9 @@ import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
 import { CaptureScreen } from './CaptureScreen';
 import { FeedScreen } from './FeedScreen';
+import { IncidentScreen } from './IncidentScreen';
 import { MyJobScreen } from './MyJobScreen';
+import { PTOScreen } from './PTOScreen';
 import { PunchCard } from './PunchCard';
 import { QuickRequestModal } from './QuickRequestModal';
 
@@ -61,6 +63,8 @@ export function HomeScreen() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [feedOpen, setFeedOpen] = useState(false);
   const [feedUnacked, setFeedUnacked] = useState<number | null>(null);
+  const [incidentOpen, setIncidentOpen] = useState(false);
+  const [ptoOpen, setPtoOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -154,6 +158,19 @@ export function HomeScreen() {
 
   if (feedOpen) {
     return <FeedScreen onBack={() => { setFeedOpen(false); refreshFeedBadge(); }} />;
+  }
+
+  if (incidentOpen) {
+    return (
+      <IncidentScreen
+        projectId={todaysFirstJob?.project_id ?? null}
+        onBack={() => setIncidentOpen(false)}
+      />
+    );
+  }
+
+  if (ptoOpen) {
+    return <PTOScreen employeeId={p.employee_id} onBack={() => setPtoOpen(false)} />;
   }
 
   return (
@@ -288,6 +305,20 @@ export function HomeScreen() {
             >
               <Text style={s.chooserItemText}>Quick work request</Text>
               <Text style={s.chooserItemSub}>Flag something for the office</Text>
+            </Pressable>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setIncidentOpen(true); }}
+            >
+              <Text style={[s.chooserItemText, { color: '#e05555' }]}>Report incident / near-miss</Text>
+              <Text style={s.chooserItemSub}>Escalates to the owner immediately</Text>
+            </Pressable>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setPtoOpen(true); }}
+            >
+              <Text style={s.chooserItemText}>Request time off</Text>
+              <Text style={s.chooserItemSub}>PTO / leave</Text>
             </Pressable>
           </Pressable>
         </Pressable>
