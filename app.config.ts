@@ -20,6 +20,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ? envUrl.trim()
       : (config.extra?.apiBaseUrl as string | undefined);
 
+  // Production-safety guard: a PRODUCTION build must target a PUBLIC https
+  // backend (the Cloudflare tunnel), never the tailnet/LAN URL — otherwise the
+  // shipped app is unreachable for external testers. Fail the build loudly if it
+  // would resolve to anything but https. EAS sets EAS_BUILD_PROFILE during a
+  // build; it is unset for `expo start` and never 'production' for dev/preview,
+  // so this only fires on a real production build (no behavior change today).
+  if (process.env.EAS_BUILD_PROFILE === 'production') {
+    if (!apiBaseUrl || !/^https:\/\//i.test(apiBaseUrl)) {
+      throw new Error(
+        `[app.config] production build requires a public https apiBaseUrl ` +
+          `(the tunnel); resolved: ${apiBaseUrl ?? '(none)'}`,
+      );
+    }
+  }
+
   return {
     ...config,
     // name/slug are always present in app.json; satisfy the ExpoConfig type.
