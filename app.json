@@ -43,7 +43,8 @@
     "extra": {
       "eas": {
         "projectId": "d306725c-2c61-4029-85f5-2d30d210ef26"
-      }
+      },
+      "apiBaseUrl": "http://100.68.6.37:8080"
     },
     "owner": "arbor1"
   }

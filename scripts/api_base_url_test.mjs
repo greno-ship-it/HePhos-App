@@ -1,0 +1,67 @@
+// Config gate for config/apiBaseUrl.ts (tunnel-ready configurable backend URL).
+//
+// Runs under plain node. config/apiBaseUrl.ts is pure TS (no expo import), so the
+// gate compiles it to JS and passes the built module path as argv[2]:
+//
+//   npx tsc config/apiBaseUrl.ts --outDir <scratch> --target es2020 --module es2020 \
+//       --moduleResolution node --strict --skipLibCheck
+//   node scripts/api_base_url_test.mjs <scratch>/apiBaseUrl.js
+//
+// Proves the resolution doctrine with zero native deps:
+//   - extra ABSENT (undefined / {} / null) -> tailnet default (no behavior change)
+//   - extra PRESENT with a URL              -> that URL (build can swap it public)
+//   - extra present but blank/non-string    -> tailnet default (fail-safe)
+
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+const builtPath = process.argv[2];
+if (!builtPath) {
+  console.error('usage: node api_base_url_test.mjs <path-to-built-apiBaseUrl.js>');
+  process.exit(2);
+}
+
+const { resolveApiBaseUrl, DEFAULT_API_BASE_URL } = await import(
+  pathToFileURL(builtPath).href
+);
+
+const TAILNET = 'http://100.68.6.37:8080';
+let n = 0;
+function check(label, got, want) {
+  assert.equal(got, want, `${label}: expected ${want}, got ${got}`);
+  n += 1;
+  console.log(`  ok ${n} — ${label}`);
+}
+
+// The default IS the tailnet URL (guards the constant itself).
+check('DEFAULT_API_BASE_URL is the tailnet URL', DEFAULT_API_BASE_URL, TAILNET);
+
+// extra ABSENT -> default (proves fallback with the extra absent)
+check('undefined extra -> default', resolveApiBaseUrl(undefined), TAILNET);
+check('null extra -> default', resolveApiBaseUrl(null), TAILNET);
+check('empty extra {} -> default', resolveApiBaseUrl({}), TAILNET);
+check('extra without apiBaseUrl -> default', resolveApiBaseUrl({ eas: { projectId: 'x' } }), TAILNET);
+
+// extra PRESENT -> configured value (proves the swap path)
+check(
+  'extra.apiBaseUrl present (tailnet) -> that value',
+  resolveApiBaseUrl({ apiBaseUrl: TAILNET }),
+  TAILNET,
+);
+check(
+  'extra.apiBaseUrl present (public) -> that value',
+  resolveApiBaseUrl({ apiBaseUrl: 'https://api.hephos.pro' }),
+  'https://api.hephos.pro',
+);
+check(
+  'extra.apiBaseUrl trims surrounding whitespace',
+  resolveApiBaseUrl({ apiBaseUrl: '  https://api.hephos.pro  ' }),
+  'https://api.hephos.pro',
+);
+
+// extra present but unusable -> default (fail-safe)
+check('blank string -> default', resolveApiBaseUrl({ apiBaseUrl: '' }), TAILNET);
+check('whitespace string -> default', resolveApiBaseUrl({ apiBaseUrl: '   ' }), TAILNET);
+check('non-string -> default', resolveApiBaseUrl({ apiBaseUrl: 123 }), TAILNET);
+
+console.log(`\nPASS — ${n}/${n} api base URL resolution checks`);
