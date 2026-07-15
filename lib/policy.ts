@@ -1,0 +1,88 @@
+// Per-tenant tracking policy (PRESENCE-FOUND-002). The server owns the dial
+// (tracking_policy); the app FETCHES + CACHES + HONORS it here.
+//
+// ★ FAIL-SAFE, NOT FAIL-OPEN: if the fetch fails and there is no cache, we fall
+// back to the MOST CONSERVATIVE behavior — strict sensing (never request/hold
+// always-location), background OFF, sparse sampling. A failed fetch must NEVER
+// yield MORE tracking than the policy allows.
+//
+// ★ The clock-gate is NOT policy: no value here can enable capture off-clock.
+// This module only governs HOW we capture (sensing + cadence), never WHETHER.
+
+import * as SecureStore from 'expo-secure-store';
+
+import { authedFetch } from './api';
+
+export type SensingMode = 'strict' | 'region_monitoring';
+export type AccuracyMode = 'high' | 'balanced' | 'low';
+
+export interface CapturePolicy {
+  sensing_mode: SensingMode;      // strict = never request always-location
+  sampling_seconds: number;       // foreground timeInterval
+  distance_interval_m: number;    // foreground distanceInterval
+  accuracy_mode: AccuracyMode;    // → Location.Accuracy.*
+  background_enabled: boolean;    // may the (future) background path run?
+  automation_level: string;       // governs whether auto behaviors are OFFERED (none yet)
+}
+
+// The conservative fail-safe. Strictly LESS capable than the seeded beam-and-stone
+// policy (30 s / 25 m / region_monitoring) — so falling back never escalates.
+export const CONSERVATIVE_POLICY: CapturePolicy = {
+  sensing_mode: 'strict',
+  sampling_seconds: 60,
+  distance_interval_m: 50,
+  accuracy_mode: 'balanced',
+  background_enabled: false,
+  automation_level: 'manual_only',
+};
+
+const CACHE_KEY = 'tracking_policy_cache_v1';
+
+/** Coerce any raw object (server response OR cached blob — both flat) into a valid,
+ *  conservative-by-default CapturePolicy. Unknown/absent fields fall to the safe side. */
+function coerce(raw: unknown): CapturePolicy {
+  const p = (raw ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, dflt: number, min: number): number =>
+    typeof v === 'number' && isFinite(v) && v >= min ? v : dflt;
+  return {
+    // default STRICT unless the server explicitly says region_monitoring
+    sensing_mode: p.sensing_mode === 'region_monitoring' ? 'region_monitoring' : 'strict',
+    sampling_seconds: num(p.sampling_seconds, CONSERVATIVE_POLICY.sampling_seconds, 1),
+    distance_interval_m: num(p.distance_interval_m, CONSERVATIVE_POLICY.distance_interval_m, 0),
+    accuracy_mode:
+      p.accuracy_mode === 'high' ? 'high' : p.accuracy_mode === 'low' ? 'low' : 'balanced',
+    // default FALSE unless explicitly true
+    background_enabled: p.background_enabled === true,
+    automation_level:
+      typeof p.automation_level === 'string' ? p.automation_level : CONSERVATIVE_POLICY.automation_level,
+  };
+}
+
+/** Read the cached policy, or the conservative default if none/corrupt. Never throws. */
+export async function getCachedPolicy(): Promise<CapturePolicy> {
+  try {
+    const raw = await SecureStore.getItemAsync(CACHE_KEY);
+    if (!raw) return CONSERVATIVE_POLICY;
+    return coerce(JSON.parse(raw));
+  } catch {
+    return CONSERVATIVE_POLICY;
+  }
+}
+
+/** Fetch the effective policy, cache it, and return it. On ANY failure, DO NOT
+ *  escalate: return the cached policy if present, else the conservative default. */
+export async function refreshPolicy(): Promise<CapturePolicy> {
+  try {
+    const res = await authedFetch('/presence/policy');
+    if (!res.ok) throw new Error(`policy ${res.status}`);
+    const policy = coerce(await res.json());
+    try {
+      await SecureStore.setItemAsync(CACHE_KEY, JSON.stringify(policy));
+    } catch {
+      /* cache write best-effort */
+    }
+    return policy;
+  } catch {
+    return getCachedPolicy();
+  }
+}

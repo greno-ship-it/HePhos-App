@@ -11,10 +11,19 @@ import * as Location from 'expo-location';
 import { enqueueObservation, processObservationQueue } from './observationQueue';
 import { observationStore } from './observationStore';
 import { uploadObservationBatch } from './observationUpload';
+import { refreshPolicy, type AccuracyMode, type CapturePolicy } from './policy';
 
-// Foreground cadence — sensible defaults; policy-tunable later (tracking_policy).
-const FG_TIME_INTERVAL_MS = 30_000;
-const FG_DISTANCE_M = 25;
+/** accuracy_mode dial → expo Location.Accuracy. Conservative default = Balanced. */
+function toAccuracy(mode: AccuracyMode): Location.Accuracy {
+  switch (mode) {
+    case 'high':
+      return Location.Accuracy.High;
+    case 'low':
+      return Location.Accuracy.Low;
+    default:
+      return Location.Accuracy.Balanced;
+  }
+}
 
 export interface Fix {
   lat: number;
@@ -72,15 +81,20 @@ export async function captureObservation(
 // ── FOREGROUND on-clock tracker (singleton) ──────────────────────────────────
 let fgSub: Location.LocationSubscription | null = null;
 
-/** Start foreground tracking. CLOCK-GATED: only call while clocked in. */
+/** Start foreground tracking. CLOCK-GATED: only call while clocked in.
+ *  HONORS tracking_policy (sampling/distance/accuracy). Fetches the effective
+ *  policy first; on failure refreshPolicy() returns the conservative fail-safe,
+ *  so we never capture MORE than the policy allows. ★ Never requests always-
+ *  location — foreground only — regardless of sensing_mode. */
 export async function startForegroundTracking(): Promise<boolean> {
   if (fgSub) return true;
   if (!(await ensureForegroundPermission())) return false;
+  const policy: CapturePolicy = await refreshPolicy();
   fgSub = await Location.watchPositionAsync(
     {
-      accuracy: Location.Accuracy.Balanced,
-      timeInterval: FG_TIME_INTERVAL_MS,
-      distanceInterval: FG_DISTANCE_M,
+      accuracy: toAccuracy(policy.accuracy_mode),
+      timeInterval: Math.max(1, policy.sampling_seconds) * 1000,
+      distanceInterval: Math.max(0, policy.distance_interval_m),
     },
     (pos) => {
       void captureObservation(
@@ -114,3 +128,21 @@ export function isForegroundTracking(): boolean {
 // perms/foreground service). A later slice registers an expo-task-manager task +
 // Location.startLocationUpdatesAsync / startGeofencingAsync, gated by tracking_policy —
 // no new native build required. Intentionally unimplemented here.
+//
+// ★ POLICY GATE for that future path (the flag is wired now, the path is not):
+//   const p = await refreshPolicy();
+//   const mayBackground = p.background_enabled && p.sensing_mode === 'region_monitoring';
+// Only when mayBackground may we request always-location / register the bg task.
+// Under sensing_mode === 'strict' the app must NEVER request or hold always-location.
+// On a policy-fetch failure the conservative fail-safe (background_enabled:false,
+// sensing_mode:'strict') keeps this path OFF — fail-safe, never fail-open.
+//
+// ★ CLOCK-GATE is an INVARIANT, not policy: capture only runs while clocked in
+// (the caller starts/stops this by clock state), enforced again server-side. No
+// policy value can turn that off. Policy governs HOW we capture, never WHETHER.
+
+/** True only if policy permits the (future) background path. Wired now for the
+ *  next slice; foreground capture never consults it. Always false under strict. */
+export function mayRunBackground(policy: CapturePolicy): boolean {
+  return policy.background_enabled === true && policy.sensing_mode === 'region_monitoring';
+}

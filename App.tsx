@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { attemptRefresh } from './lib/api';
 import { onAuthFailure } from './lib/authEvents';
+import { refreshPolicy } from './lib/policy';
 import {
   clearArborTokens,
   isTokenExpired,
@@ -52,6 +53,18 @@ export default function App() {
       setScreen('login');
     });
   }, []);
+
+  // Warm the tracking-policy cache when authenticated + refresh on each foreground.
+  // Best-effort: refreshPolicy() is fail-safe (falls back to the conservative default),
+  // so a failed fetch never blocks the app and never escalates capture capability.
+  useEffect(() => {
+    if (screen !== 'app') return;
+    void refreshPolicy();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void refreshPolicy();
+    });
+    return () => sub.remove();
+  }, [screen]);
 
   function handleLoginSuccess() {
     setScreen('app');
