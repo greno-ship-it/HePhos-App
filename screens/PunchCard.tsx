@@ -10,6 +10,12 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { deviceTimeZone } from '../lib/deviceTz';
+import {
+  captureObservation,
+  getOneShotFix,
+  startForegroundTracking,
+  stopForegroundTracking,
+} from '../lib/locationTracking';
 
 interface ActiveEntry {
   id: string;
@@ -84,11 +90,27 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     };
   }, [state, active]);
 
+  // Clock-gated (B4-1) foreground tracking follows the clock state — including an
+  // already-open entry found on load. Stops immediately off-clock and on unmount.
+  useEffect(() => {
+    if (state === 'clocked_in') {
+      void startForegroundTracking();
+    } else {
+      stopForegroundTracking();
+    }
+    return () => {
+      stopForegroundTracking();
+    };
+  }, [state]);
+
   async function handleClockIn() {
     setBusy(true);
     setActionError('');
     try {
       const tz = deviceTimeZone();
+      // One-shot GPS at punch (foreground). Included in the punch AND captured as an
+      // observation. Taken BEFORE the write so its captured_at is inside the clock window.
+      const fix = await getOneShotFix();
       const res = await authedFetch('/time-entries/clock-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -97,6 +119,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         body: JSON.stringify({
           ...(projectId ? { project_id: projectId } : {}),
           ...(tz ? { tz } : {}),
+          ...(fix ? { gps_clock_in_lat: fix.lat, gps_clock_in_lng: fix.lng } : {}),
         }),
       });
       if (!res.ok) {
@@ -105,7 +128,8 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         return;
       }
       setActive((await res.json()) as ActiveEntry);
-      setState('clocked_in');
+      setState('clocked_in'); // → the effect starts clock-gated foreground tracking
+      if (fix) void captureObservation(fix, { event: 'clock_in' });
     } catch (e) {
       setActionError(
         e instanceof AuthError ? 'Session expired — sign out and back in.'
@@ -121,12 +145,19 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     setBusy(true);
     setActionError('');
     try {
-      const res = await authedFetch(`/time-entries/${active.id}/clock-out`, { method: 'POST' });
+      const fix = await getOneShotFix(); // exit fix, captured while still on-clock
+      const res = await authedFetch(`/time-entries/${active.id}/clock-out`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fix ? { gps_clock_out_lat: fix.lat, gps_clock_out_lng: fix.lng } : {}),
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         setActionError(String(body.detail ?? `Clock-out failed (${res.status})`));
         return;
       }
+      stopForegroundTracking();            // off-clock = capture stops immediately
+      if (fix) void captureObservation(fix, { event: 'clock_out' });
       setActive(null);
       setState('clocked_out');
     } catch (e) {
@@ -143,6 +174,21 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
 
   return (
     <View style={[s.card, isIn && s.cardLive]}>
+      {/* ── E-4: radically visible tracking state (the hero, not a footnote) ── */}
+      {isIn ? (
+        <View style={s.trackBanner}>
+          <View style={s.trackDot} />
+          <Text style={s.trackText}>TRACKING</Text>
+          <Text style={s.trackSub} numberOfLines={1}>
+            recording location{jobLabel ? ` · ${jobLabel}` : ''}
+          </Text>
+        </View>
+      ) : (
+        <View style={s.trackBannerOff}>
+          <Text style={s.trackTextOff}>LOCATION TRACKING OFF</Text>
+        </View>
+      )}
+
       <View style={s.headerRow}>
         <Text style={[s.status, isIn && s.statusLive]}>
           {state === 'clocked_in' ? 'CLOCKED IN'
@@ -233,4 +279,29 @@ const s = StyleSheet.create({
   btnInText: { fontSize: 15, fontWeight: '800', color: '#0a0a0a', letterSpacing: 2.5 },
   btnOutText: { fontSize: 15, fontWeight: '800', color: '#e05555', letterSpacing: 2.5 },
   actionErr: { color: '#e05555', fontSize: 12, textAlign: 'center', marginTop: 12 },
+  trackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#0c1a0c',
+    borderWidth: 1,
+    borderColor: '#1f3d1f',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+  },
+  trackDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#3ddc84' },
+  trackText: { fontSize: 12, fontWeight: '800', color: '#3ddc84', letterSpacing: 2 },
+  trackSub: { flex: 1, fontSize: 12, color: '#6f8f6f' },
+  trackBannerOff: {
+    backgroundColor: '#0d0d0d',
+    borderWidth: 1,
+    borderColor: '#1a1a1a',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+  },
+  trackTextOff: { fontSize: 11, fontWeight: '700', color: '#4a4a4a', letterSpacing: 1.5 },
 });
