@@ -19,7 +19,8 @@ import {
 
 interface ActiveEntry {
   id: string;
-  clock_in: string; // ISO 8601
+  clock_in: string;          // ISO 8601
+  project_id?: string | null; // null = clocked in as travel (no job)
 }
 
 type PunchState = 'loading' | 'clocked_out' | 'clocked_in' | 'offline' | 'error';
@@ -103,11 +104,14 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     };
   }, [state]);
 
-  async function handleClockIn() {
+  async function handleClockIn(asTravel = false) {
     setBusy(true);
     setActionError('');
     try {
       const tz = deviceTimeZone();
+      // Travel punch = deliberately project-less (clocked-in ≠ on-a-job). Otherwise
+      // attribute to today's scheduled job (or none, when there is no schedule).
+      const useProjectId = asTravel ? null : projectId;
       // One-shot GPS at punch (foreground). Included in the punch AND captured as an
       // observation. Taken BEFORE the write so its captured_at is inside the clock window.
       const fix = await getOneShotFix();
@@ -117,7 +121,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         // Attribute the punch to today's scheduled job (server also derives as a fallback,
         // on the caller's LOCAL day via tz so attribution matches packet visibility).
         body: JSON.stringify({
-          ...(projectId ? { project_id: projectId } : {}),
+          ...(useProjectId ? { project_id: useProjectId } : {}),
           ...(tz ? { tz } : {}),
           ...(fix ? { gps_clock_in_lat: fix.lat, gps_clock_in_lng: fix.lng } : {}),
         }),
@@ -180,7 +184,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
           <View style={s.trackDot} />
           <Text style={s.trackText}>TRACKING</Text>
           <Text style={s.trackSub} numberOfLines={1}>
-            recording location{jobLabel ? ` · ${jobLabel}` : ''}
+            recording location · {active?.project_id ? (jobLabel ?? 'job') : 'travel'}
           </Text>
         </View>
       ) : (
@@ -219,13 +223,29 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
           </Pressable>
         </>
       ) : (
-        <Pressable
-          style={[s.btn, s.btnIn, busy && s.btnDisabled]}
-          onPress={handleClockIn}
-          disabled={busy}
-        >
-          {busy ? <ActivityIndicator color="#0a0a0a" /> : <Text style={s.btnInText}>CLOCK IN</Text>}
-        </Pressable>
+        <>
+          <Pressable
+            style={[s.btn, s.btnIn, busy && s.btnDisabled]}
+            onPress={() => handleClockIn(false)}
+            disabled={busy}
+          >
+            {busy ? (
+              <ActivityIndicator color="#0a0a0a" />
+            ) : (
+              <Text style={s.btnInText}>{projectId ? 'CLOCK IN ON JOB' : 'CLOCK IN'}</Text>
+            )}
+          </Pressable>
+          {/* Travel override — only when a scheduled job WOULD auto-attribute. */}
+          {projectId ? (
+            <Pressable
+              style={[s.travelBtn, busy && s.btnDisabled]}
+              onPress={() => handleClockIn(true)}
+              disabled={busy}
+            >
+              <Text style={s.travelBtnText}>CLOCK IN AS TRAVEL — NO JOB</Text>
+            </Pressable>
+          ) : null}
+        </>
       )}
 
       {actionError ? <Text style={s.actionErr}>{actionError}</Text> : null}
@@ -276,6 +296,17 @@ const s = StyleSheet.create({
   btnIn: { backgroundColor: '#c9a063' },
   btnOut: { backgroundColor: '#140808', borderWidth: 1, borderColor: '#3d1a1a' },
   btnDisabled: { opacity: 0.45 },
+  travelBtn: {
+    height: 46,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#2b2b2b',
+    backgroundColor: '#0b0b0b',
+  },
+  travelBtnText: { fontSize: 13, fontWeight: '700', color: '#9a9a9a', letterSpacing: 1 },
   btnInText: { fontSize: 15, fontWeight: '800', color: '#0a0a0a', letterSpacing: 2.5 },
   btnOutText: { fontSize: 15, fontWeight: '800', color: '#e05555', letterSpacing: 2.5 },
   actionErr: { color: '#e05555', fontSize: 12, textAlign: 'center', marginTop: 12 },
