@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, StatusBar, StyleSheet, Text, View } from 'react-native';
+// Side-effect import: registers the background-location TaskManager task at app load, so it
+// exists when the OS relaunches the JS to deliver a fix (even after the app was killed).
+import './lib/backgroundLocation';
 import { attemptRefresh } from './lib/api';
 import { onAuthFailure } from './lib/authEvents';
 import { refreshPolicy } from './lib/policy';

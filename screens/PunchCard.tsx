@@ -10,12 +10,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { deviceTimeZone } from '../lib/deviceTz';
-import {
-  captureObservation,
-  getOneShotFix,
-  startForegroundTracking,
-  stopForegroundTracking,
-} from '../lib/locationTracking';
+import { startClockGatedCapture, stopClockGatedCapture } from '../lib/backgroundLocation';
+import { captureObservation, getOneShotFix } from '../lib/locationTracking';
 
 interface ActiveEntry {
   id: string;
@@ -91,16 +87,19 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     };
   }, [state, active]);
 
-  // Clock-gated (B4-1) foreground tracking follows the clock state — including an
-  // already-open entry found on load. Stops immediately off-clock and on unmount.
+  // Clock-gated (B4-1) capture follows the clock state — including an already-open entry
+  // found on load. Background if the policy/permissions allow, else foreground-only.
+  // ★ Stops HARD off-clock and on unmount; this also RECONCILES a stale background task
+  // (e.g. after an app kill/reboot): whenever we resolve to a non-clocked-in state, capture
+  // is torn down and the persisted clock flag cleared.
   useEffect(() => {
     if (state === 'clocked_in') {
-      void startForegroundTracking();
+      void startClockGatedCapture();
     } else {
-      stopForegroundTracking();
+      void stopClockGatedCapture();
     }
     return () => {
-      stopForegroundTracking();
+      void stopClockGatedCapture();
     };
   }, [state]);
 
@@ -160,7 +159,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         setActionError(String(body.detail ?? `Clock-out failed (${res.status})`));
         return;
       }
-      stopForegroundTracking();            // off-clock = capture stops immediately
+      void stopClockGatedCapture();        // off-clock = capture stops HARD (bg task + flag + fg)
       if (fix) void captureObservation(fix, { event: 'clock_out' });
       setActive(null);
       setState('clocked_out');
