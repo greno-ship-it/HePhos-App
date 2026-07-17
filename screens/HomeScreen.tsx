@@ -30,6 +30,7 @@ import { MyJobScreen } from './MyJobScreen';
 import { PTOScreen } from './PTOScreen';
 import { PunchCard } from './PunchCard';
 import { QuickRequestModal } from './QuickRequestModal';
+import { TaskTraceScreen } from './TaskTraceScreen';
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 type Range = 'day' | 'week';
@@ -65,6 +66,7 @@ export function HomeScreen() {
   const [feedUnacked, setFeedUnacked] = useState<number | null>(null);
   const [incidentOpen, setIncidentOpen] = useState(false);
   const [ptoOpen, setPtoOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false); // INSTRUMENT-001 debug view
 
   useEffect(() => {
     let cancelled = false;
@@ -171,6 +173,10 @@ export function HomeScreen() {
 
   if (ptoOpen) {
     return <PTOScreen employeeId={p.employee_id} onBack={() => setPtoOpen(false)} />;
+  }
+
+  if (traceOpen) {
+    return <TaskTraceScreen onBack={() => setTraceOpen(false)} />;
   }
 
   return (
@@ -320,6 +326,13 @@ export function HomeScreen() {
             >
               <Text style={s.chooserItemText}>Request time off</Text>
               <Text style={s.chooserItemSub}>PTO / leave</Text>
+            </Pressable>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setTraceOpen(true); }}
+            >
+              <Text style={s.chooserItemText}>Diagnostics — task trace</Text>
+              <Text style={s.chooserItemSub}>Background-capture breadcrumb (INSTRUMENT-001)</Text>
             </Pressable>
           </Pressable>
         </Pressable>

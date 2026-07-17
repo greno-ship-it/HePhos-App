@@ -34,6 +34,7 @@ import {
   type Fix,
 } from './locationTracking';
 import { refreshPolicy, type AccuracyMode, type CapturePolicy } from './policy';
+import { traceBranch, traceFire, traceKeychainOk, traceKeychainThrew } from './taskTrace';
 
 const BG_TASK = 'hephos-background-location';
 const CLOCK_FLAG_KEY = 'clocked_in_flag_v1';
@@ -49,10 +50,18 @@ async function setClockedInFlag(on: boolean): Promise<void> {
     /* best-effort; the explicit stop + the server gate still hold the line */
   }
 }
-async function isClockedInFlag(): Promise<boolean> {
+// ★ BEHAVIOR-IDENTICAL to build 8's isClockedInFlag() — same read, same catch→false, same
+// downstream self-stop. It ONLY additionally records what the keychain did into task_trace
+// (INSTRUMENT-001). On a LOCKED phone the getItemAsync below throws (SecureStore default is
+// WHEN_UNLOCKED) and we still return false, exactly as before. We are OBSERVING build 8's bug,
+// NOT fixing it — do not add a keychainAccessible option here.
+async function readClockFlagTraced(traceId: number | null): Promise<boolean> {
   try {
-    return (await SecureStore.getItemAsync(CLOCK_FLAG_KEY)) === '1';
-  } catch {
+    const on = (await SecureStore.getItemAsync(CLOCK_FLAG_KEY)) === '1';
+    await traceKeychainOk(traceId, on);
+    return on;
+  } catch (e) {
+    await traceKeychainThrew(traceId, e instanceof Error ? e.message : String(e));
     return false; // fail-safe: unknown clock state ⇒ treat as NOT clocked in ⇒ capture nothing
   }
 }
@@ -68,9 +77,29 @@ function toAccuracy(mode: AccuracyMode): Location.LocationAccuracy {
 // ── the background task — registered at MODULE IMPORT (App.tsx imports this file) ─
 // Registration must happen at top level so it exists when the OS relaunches us for a fix.
 TaskManager.defineTask(BG_TASK, async ({ data, error }) => {
-  if (error) return;
+  // ── INSTRUMENT (build 9, INSTRUMENT-001) — the VERY FIRST statement: before the error guard,
+  // before ANY SecureStore/keychain call, before any early return. sqlite is writable while the
+  // device is LOCKED (no NSFileProtection); the keychain is not — so this breadcrumb exists even
+  // for a locked wake that then dies at the first keychain touch below. Wrapped so a trace failure
+  // can NEVER touch the capture path. This is the ONLY thing this build changes.
+  const nLocations =
+    (data as { locations?: Location.LocationObject[] } | undefined)?.locations?.length ?? null;
+  let traceId: number | null = null;
+  try {
+    traceId = await traceFire(nLocations);
+  } catch {
+    /* a trace failure must never affect capture */
+  }
+
+  if (error) {
+    await traceBranch(traceId, 'error: ' + ((error as { message?: string } | null)?.message ?? String(error)));
+    return;
+  }
   // ★ CLOCK-GATE self-check (belt): not clocked in ⇒ stop the task and capture NOTHING.
-  if (!(await isClockedInFlag())) {
+  // BUILD-8 BEHAVIOR UNCHANGED — readClockFlagTraced returns false on a keychain throw and the task
+  // self-stops exactly as before; the read is only OBSERVED (keychain_ok / clocked_in recorded).
+  if (!(await readClockFlagTraced(traceId))) {
+    await traceBranch(traceId, 'stopped_not_clocked_in');
     await stopBackgroundTracking().catch(() => {});
     return;
   }
@@ -85,6 +114,7 @@ TaskManager.defineTask(BG_TASK, async ({ data, error }) => {
     // Same queue as foreground; durable local write even if the network is down here.
     await captureObservation(fix, { source: 'bg_task', speed: pos.coords.speed, heading: pos.coords.heading });
   }
+  await traceBranch(traceId, 'captured_and_enqueued');
   // Best-effort upload from the background context (auth via secure-store token + refresh).
   // If it can't run here, the enqueued rows drain on the next foreground — nothing is lost.
   void drainObservations();
