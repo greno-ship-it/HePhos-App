@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { deviceTimeZone } from '../lib/deviceTz';
-import { startClockGatedCapture, stopClockGatedCapture } from '../lib/backgroundLocation';
+import { startClockGatedCapture, stopClockGatedCapture, type StartMode } from '../lib/backgroundLocation';
 import { captureObservation, getOneShotFix } from '../lib/locationTracking';
 
 interface ActiveEntry {
@@ -44,6 +44,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [elapsed, setElapsed] = useState('');
+  const [captureMode, setCaptureMode] = useState<StartMode | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -93,12 +94,18 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   // (e.g. after an app kill/reboot): whenever we resolve to a non-clocked-in state, capture
   // is torn down and the persisted clock flag cleared.
   useEffect(() => {
+    let cancelled = false;
     if (state === 'clocked_in') {
-      void startClockGatedCapture();
+      // ★ Capture the StartMode — the banner must reflect what ACTUALLY happened, never assume
+      // 'background'. 'foreground-fallback' means locking the phone WILL stop capture (AC-1).
+      startClockGatedCapture()
+        .then((mode) => { if (!cancelled) setCaptureMode(mode); })
+        .catch(() => { if (!cancelled) setCaptureMode('off'); });
     } else {
       void stopClockGatedCapture();
     }
     return () => {
+      cancelled = true;
       void stopClockGatedCapture();
     };
   }, [state]);
@@ -177,15 +184,38 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
 
   return (
     <View style={[s.card, isIn && s.cardLive]}>
-      {/* ── E-4: radically visible tracking state (the hero, not a footnote) ── */}
+      {/* ── E-4 / AC-1: tracking state is HONEST — a green banner never covers a fallback path ── */}
       {isIn ? (
-        <View style={s.trackBanner}>
-          <View style={s.trackDot} />
-          <Text style={s.trackText}>TRACKING</Text>
-          <Text style={s.trackSub} numberOfLines={1}>
-            recording location · {active?.project_id ? (jobLabel ?? 'job') : 'travel'}
-          </Text>
-        </View>
+        captureMode === 'background' ? (
+          <View style={s.trackBanner}>
+            <View style={s.trackDot} />
+            <Text style={s.trackText}>TRACKING</Text>
+            <Text style={s.trackSub} numberOfLines={1}>
+              recording location · {active?.project_id ? (jobLabel ?? 'job') : 'travel'}
+            </Text>
+          </View>
+        ) : captureMode === 'foreground-fallback' ? (
+          <View style={s.trackBannerLimited}>
+            <View style={s.trackRow}>
+              <View style={s.trackDotLimited} />
+              <Text style={s.trackTextLimited}>TRACKING LIMITED</Text>
+            </View>
+            <Text style={s.trackSubLimited}>
+              Only while this screen is open — locking the phone stops tracking. Hours may be incomplete.
+            </Text>
+          </View>
+        ) : captureMode === 'off' ? (
+          <View style={s.trackBannerErr}>
+            <Text style={s.trackTextErr}>TRACKING UNAVAILABLE</Text>
+            <Text style={s.trackSubErr}>
+              Location permission is off — job-site hours can’t be verified.
+            </Text>
+          </View>
+        ) : (
+          <View style={s.trackBannerOff}>
+            <Text style={s.trackTextOff}>STARTING TRACKING…</Text>
+          </View>
+        )
       ) : (
         <View style={s.trackBannerOff}>
           <Text style={s.trackTextOff}>LOCATION TRACKING OFF</Text>
@@ -334,4 +364,34 @@ const s = StyleSheet.create({
     marginBottom: 14,
   },
   trackTextOff: { fontSize: 11, fontWeight: '700', color: '#4a4a4a', letterSpacing: 1.5 },
+  // foreground-fallback — honest "this is NOT the full thing" (amber warning)
+  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  trackBannerLimited: {
+    flexDirection: 'column',
+    gap: 5,
+    backgroundColor: '#1a1405',
+    borderWidth: 1,
+    borderColor: '#4a3a12',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+  },
+  trackDotLimited: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#d9a441' },
+  trackTextLimited: { fontSize: 12, fontWeight: '800', color: '#d9a441', letterSpacing: 2 },
+  trackSubLimited: { fontSize: 12, color: '#b08a3e', lineHeight: 16 },
+  // permission off — not tracking, and why (red)
+  trackBannerErr: {
+    flexDirection: 'column',
+    gap: 5,
+    backgroundColor: '#1a0808',
+    borderWidth: 1,
+    borderColor: '#3d1a1a',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+  },
+  trackTextErr: { fontSize: 12, fontWeight: '800', color: '#e05555', letterSpacing: 2 },
+  trackSubErr: { fontSize: 12, color: '#b06a6a', lineHeight: 16 },
 });

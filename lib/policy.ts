@@ -42,6 +42,11 @@ const CACHE_KEY = 'tracking_policy_cache_v1';
  *  conservative-by-default CapturePolicy. Unknown/absent fields fall to the safe side. */
 function coerce(raw: unknown): CapturePolicy {
   const p = (raw ?? {}) as Record<string, unknown>;
+  // ★ READ PATH (build 8): the /presence/policy endpoint nests the background flag under
+  // `settings` (settings.background_enabled); the cached CapturePolicy blob carries it flat at
+  // the top level. Read settings FIRST, then fall back to top-level, so BOTH shapes resolve.
+  const settings =
+    p.settings && typeof p.settings === 'object' ? (p.settings as Record<string, unknown>) : {};
   const num = (v: unknown, dflt: number, min: number): number =>
     typeof v === 'number' && isFinite(v) && v >= min ? v : dflt;
   return {
@@ -51,8 +56,8 @@ function coerce(raw: unknown): CapturePolicy {
     distance_interval_m: num(p.distance_interval_m, CONSERVATIVE_POLICY.distance_interval_m, 0),
     accuracy_mode:
       p.accuracy_mode === 'high' ? 'high' : p.accuracy_mode === 'low' ? 'low' : 'balanced',
-    // default FALSE unless explicitly true
-    background_enabled: p.background_enabled === true,
+    // default FALSE unless explicitly true — a missing flag (undefined in BOTH places) stays FALSE
+    background_enabled: settings.background_enabled === true || p.background_enabled === true,
     automation_level:
       typeof p.automation_level === 'string' ? p.automation_level : CONSERVATIVE_POLICY.automation_level,
   };
