@@ -108,6 +108,23 @@ export async function traceBranch(id: number | null, note: string): Promise<void
   }
 }
 
+/** 2.4 — capture-lifecycle breadcrumb (INSTRUMENT-001, B-4 controller). A standalone row (no
+ *  keychain/clock columns) recording WHO changed capture desired-state or re-armed, and when.
+ *  note = 'lifecycle: <event> <detail>'. The next field test must show who stopped capture. */
+export async function traceLifecycle(event: string, detail: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.runAsync(
+      `INSERT INTO task_trace (ts, n_locations, keychain_ok, clocked_in, note)
+       VALUES (?, NULL, NULL, NULL, ?)`,
+      new Date().toISOString(),
+      `lifecycle: ${event} ${detail}`,
+    );
+  } catch {
+    /* best-effort */
+  }
+}
+
 /** The debug view's reader: most recent rows first. Never throws. */
 export async function readRecentTraces(limit = 50): Promise<TaskTraceRow[]> {
   try {

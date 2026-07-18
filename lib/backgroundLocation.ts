@@ -36,7 +36,7 @@ import {
 import { refreshPolicy, type AccuracyMode, type CapturePolicy } from './policy';
 import { traceBranch, traceFire, traceKeychainOk, traceKeychainThrew } from './taskTrace';
 
-const BG_TASK = 'hephos-background-location';
+export const BG_TASK = 'hephos-background-location';
 const CLOCK_FLAG_KEY = 'clocked_in_flag_v1';
 
 export type StartMode = 'background' | 'foreground-fallback' | 'off';

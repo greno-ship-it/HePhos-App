@@ -10,8 +10,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
 import { deviceTimeZone } from '../lib/deviceTz';
-import { startClockGatedCapture, stopClockGatedCapture, type StartMode } from '../lib/backgroundLocation';
+import { type StartMode } from '../lib/backgroundLocation';
+import * as captureController from '../lib/captureController';
 import { captureObservation, getOneShotFix } from '../lib/locationTracking';
+import { traceLifecycle } from '../lib/taskTrace';
 
 interface ActiveEntry {
   id: string;
@@ -44,7 +46,9 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [elapsed, setElapsed] = useState('');
-  const [captureMode, setCaptureMode] = useState<StartMode | null>(null);
+  // ★ Capture mode is READ from the app-level controller, never owned here. Seed from its current
+  // value (persists across mounts) and re-render on changes via subscribe (below).
+  const [captureMode, setCaptureModeState] = useState<StartMode | null>(captureController.getCaptureMode());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -55,6 +59,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         if (cancelled) return;
         if (!res.ok) {
           setState('clocked_out');
+          void captureController.setClockState(false, 'punch_load'); // reconcile: stop any stale task
           return;
         }
         const { active_entry } = (await res.json()) as { active_entry: ActiveEntry | null };
@@ -62,13 +67,22 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         if (active_entry) {
           setActive(active_entry);
           setState('clocked_in');
+          void captureController.setClockState(true, 'punch_load'); // app-load: arm if clocked in
         } else {
           setState('clocked_out');
+          void captureController.setClockState(false, 'punch_load'); // app-load reconciliation (clock-gate)
         }
       } catch (e) {
         if (cancelled) return;
         // Network failure → the clock is simply unavailable offline (honest state).
         setState(e instanceof AuthError ? 'error' : 'offline');
+        // ★ app-load reconciliation — UNKNOWN clock state ≠ clocked out. On a transient network
+        // failure we must NOT stop capture (that would kill a clocked-in crew member's tracking in
+        // a dead-signal area — the bug class we just fixed). ensureArmed() only re-arms if
+        // desired-state is already clocked-in, and no-ops when clocked out — so it never leaks
+        // tracking on a clocked-out user and never kills a clocked-in one on a guess.
+        void traceLifecycle('load_indeterminate', 'ensure_armed');
+        void captureController.ensureArmed();
       }
     }
     load();
@@ -88,27 +102,17 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     };
   }, [state, active]);
 
-  // Clock-gated (B4-1) capture follows the clock state — including an already-open entry
-  // found on load. Background if the policy/permissions allow, else foreground-only.
-  // ★ Stops HARD off-clock and on unmount; this also RECONCILES a stale background task
-  // (e.g. after an app kill/reboot): whenever we resolve to a non-clocked-in state, capture
-  // is torn down and the persisted clock flag cleared.
+  // ★ Capture lifecycle is OWNED by lib/captureController (app-level, clock-driven) — NOT this
+  // component. This effect ONLY subscribes to mode changes so the banner stays honest; it has
+  // NO cleanup that stops capture. Navigating away from PunchCard no longer tears capture down —
+  // that was the B-4 bug. The actual start/stop is driven by setClockState() calls where the
+  // clock state resolves (load(), handleClockIn, handleClockOut) and by App.tsx on session end.
   useEffect(() => {
-    let cancelled = false;
-    if (state === 'clocked_in') {
-      // ★ Capture the StartMode — the banner must reflect what ACTUALLY happened, never assume
-      // 'background'. 'foreground-fallback' means locking the phone WILL stop capture (AC-1).
-      startClockGatedCapture()
-        .then((mode) => { if (!cancelled) setCaptureMode(mode); })
-        .catch(() => { if (!cancelled) setCaptureMode('off'); });
-    } else {
-      void stopClockGatedCapture();
-    }
-    return () => {
-      cancelled = true;
-      void stopClockGatedCapture();
-    };
-  }, [state]);
+    setCaptureModeState(captureController.getCaptureMode());
+    return captureController.subscribe(() => {
+      setCaptureModeState(captureController.getCaptureMode());
+    });
+  }, []);
 
   async function handleClockIn(asTravel = false) {
     setBusy(true);
@@ -138,7 +142,8 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         return;
       }
       setActive((await res.json()) as ActiveEntry);
-      setState('clocked_in'); // → the effect starts clock-gated foreground tracking
+      setState('clocked_in');
+      void captureController.setClockState(true, 'clock_in'); // arm capture on a fresh punch
       if (fix) void captureObservation(fix, { event: 'clock_in' });
     } catch (e) {
       setActionError(
@@ -166,7 +171,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         setActionError(String(body.detail ?? `Clock-out failed (${res.status})`));
         return;
       }
-      void stopClockGatedCapture();        // off-clock = capture stops HARD (bg task + flag + fg)
+      void captureController.setClockState(false, 'clock_out'); // off-clock = capture stops HARD
       if (fix) void captureObservation(fix, { event: 'clock_out' });
       setActive(null);
       setState('clocked_out');

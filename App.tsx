@@ -5,6 +5,7 @@ import { ActivityIndicator, AppState, StatusBar, StyleSheet, Text, View } from '
 import './lib/backgroundLocation';
 import { attemptRefresh } from './lib/api';
 import { onAuthFailure } from './lib/authEvents';
+import * as captureController from './lib/captureController';
 import { refreshPolicy } from './lib/policy';
 import {
   clearArborTokens,
@@ -52,6 +53,8 @@ export default function App() {
   // has already cleared tokens by the time this fires.
   useEffect(() => {
     return onAuthFailure(() => {
+      // Capture must not outlive a session — a revoked/expired auth stops capture HARD.
+      void captureController.setClockState(false, 'auth_failure');
       clearArborTokens().catch(() => {});
       setScreen('login');
     });
@@ -64,7 +67,11 @@ export default function App() {
     if (screen !== 'app') return;
     void refreshPolicy();
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void refreshPolicy();
+      if (s === 'active') {
+        void refreshPolicy();
+        // Re-arm capture if we should be tracking but the OS dropped the task while backgrounded.
+        void captureController.ensureArmed();
+      }
     });
     return () => sub.remove();
   }, [screen]);
@@ -74,6 +81,8 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    // Capture must not outlive a session — stop it HARD before dropping tokens.
+    void captureController.setClockState(false, 'signout');
     await clearArborTokens();
     setScreen('login');
   }
