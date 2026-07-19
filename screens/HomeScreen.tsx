@@ -23,6 +23,7 @@ import { grantExpired, loadPacket } from '../lib/packet';
 import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/packet';
 import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { CaptureScreen } from './CaptureScreen';
 import { FeedScreen } from './FeedScreen';
 import { IncidentScreen } from './IncidentScreen';
@@ -190,15 +191,17 @@ export function HomeScreen() {
 
   if (designOpen) {
     return (
-      <Suspense
-        fallback={
-          <View style={s.centered}>
-            <ActivityIndicator color="#c9a063" />
-          </View>
-        }
-      >
-        <DesignSystemPreview onBack={() => setDesignOpen(false)} />
-      </Suspense>
+      <ErrorBoundary onBack={() => setDesignOpen(false)}>
+        <Suspense
+          fallback={
+            <View style={s.centered}>
+              <ActivityIndicator color="#c9a063" />
+            </View>
+          }
+        >
+          <DesignSystemPreview onBack={() => setDesignOpen(false)} />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 

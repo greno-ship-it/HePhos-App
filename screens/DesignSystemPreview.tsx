@@ -16,6 +16,7 @@ import {
   GunmetalButton,
 } from '../lib/theme/primitives';
 import { concrete, electric, fontFamily, gold, gunmetal, marble } from '../lib/theme/tokens';
+import { SectionErrorBoundary } from '../components/ErrorBoundary';
 
 interface Swatch {
   label: string;
@@ -82,86 +83,123 @@ interface Props {
 export function DesignSystemPreview({ onBack }: Props) {
   return (
     <View style={s.root}>
-      {/* ForgedSurface as the top bar — the .forged black-marble chrome */}
-      <ForgedSurface style={s.bar} radius={0}>
-        <View style={s.barInner}>
-          <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button">
-            <Text style={s.back}>‹ Back</Text>
-          </Pressable>
-          <EngravedText size={13}>Design System</EngravedText>
-          <View style={s.barSpacer} />
-        </View>
-      </ForgedSurface>
+      {/* ForgedSurface as the top bar — the .forged black-marble chrome.
+          Back is rendered OUTSIDE the boundary and overlaid, so a failure in the
+          chrome (or in the engraved title) can never strand the user here. */}
+      <View style={s.barWrap}>
+        <SectionErrorBoundary label="ForgedSurface (top bar)">
+          <ForgedSurface style={s.bar} radius={0}>
+            <View style={s.barInner}>
+              <View style={s.barSpacer} />
+              <SectionErrorBoundary label="EngravedText (bar title)">
+                <EngravedText size={13}>Design System</EngravedText>
+              </SectionErrorBoundary>
+              <View style={s.barSpacer} />
+            </View>
+          </ForgedSurface>
+        </SectionErrorBoundary>
+
+        <Pressable
+          onPress={onBack}
+          hitSlop={12}
+          accessibilityRole="button"
+          style={s.backHit}
+        >
+          <Text style={s.back}>‹ Back</Text>
+        </Pressable>
+      </View>
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content}>
+        {/* Each section gets its own boundary so ONE failing primitive shows a labeled
+            placeholder instead of taking down its siblings. The section titles sit
+            outside the boundaries so the page structure survives any failure. */}
+
         {/* ── EngravedText ─────────────────────────────────────────── */}
         <Section title="EngravedText — Cinzel, gold ramp, incised" />
-        <View style={s.engraveStack}>
-          <EngravedText size={28}>Beam and Stone</EngravedText>
-          <EngravedText size={20}>Operations</EngravedText>
-          <EngravedText size={14}>Navigation</EngravedText>
-          <EngravedText size={11}>System Live</EngravedText>
-        </View>
+        <SectionErrorBoundary label="EngravedText">
+          <View style={s.engraveStack}>
+            <EngravedText size={28}>Beam and Stone</EngravedText>
+            <EngravedText size={20}>Operations</EngravedText>
+            <EngravedText size={14}>Navigation</EngravedText>
+            <EngravedText size={11}>System Live</EngravedText>
+          </View>
+        </SectionErrorBoundary>
 
         {/* ── ConcreteCard ─────────────────────────────────────────── */}
         <Section title="ConcreteCard — cast concrete, gold rim" />
-        <ConcreteCard style={s.card}>
-          <Text style={s.cardTitle}>Working container</Text>
-          <Text style={s.cardBody}>
-            Cast concrete surface with aggregate grain, rimmed in gold. Text uses the
-            concrete.text token for contrast against the light material.
-          </Text>
-        </ConcreteCard>
+        <SectionErrorBoundary label="ConcreteCard">
+          <ConcreteCard style={s.card}>
+            <Text style={s.cardTitle}>Working container</Text>
+            <Text style={s.cardBody}>
+              Cast concrete surface with aggregate grain, rimmed in gold. Text uses the
+              concrete.text token for contrast against the light material.
+            </Text>
+          </ConcreteCard>
+        </SectionErrorBoundary>
 
         <Section title="ConcreteCard + RimCurrent — charge travels, then rests" />
-        <ConcreteCard style={s.card} rimCurrent>
-          <Text style={s.cardTitle}>With rim current</Text>
-          <Text style={s.cardBody}>
-            A faint electric charge laps the rim every {'2.4s'}, then goes quiet for {'3.5s'}.
-            Disabled entirely under reduced motion.
-          </Text>
-        </ConcreteCard>
+        <SectionErrorBoundary label="ConcreteCard + RimCurrent">
+          <ConcreteCard style={s.card} rimCurrent>
+            <Text style={s.cardTitle}>With rim current</Text>
+            <Text style={s.cardBody}>
+              A faint electric charge laps the rim every {'2.4s'}, then goes quiet for {'3.5s'}.
+              Disabled entirely under reduced motion.
+            </Text>
+          </ConcreteCard>
+        </SectionErrorBoundary>
 
         {/* ── GunmetalButton ───────────────────────────────────────── */}
         <Section title="GunmetalButton — rest / active / disabled" />
-        <View style={s.buttonRow}>
-          <GunmetalButton label="Rest" onPress={() => {}} />
-          <GunmetalButton label="Active" active onPress={() => {}} />
-          <GunmetalButton label="Disabled" disabled onPress={() => {}} />
-        </View>
+        <SectionErrorBoundary label="GunmetalButton">
+          <View style={s.buttonRow}>
+            <GunmetalButton label="Rest" onPress={() => {}} />
+            <GunmetalButton label="Active" active onPress={() => {}} />
+            <GunmetalButton label="Disabled" disabled onPress={() => {}} />
+          </View>
+        </SectionErrorBoundary>
 
         {/* ── ForgedSurface ────────────────────────────────────────── */}
         <Section title="ForgedSurface — polished black marble chrome" />
-        <ForgedSurface style={s.forgedPanel} radius={12}>
-          <View style={s.forgedInner}>
-            <EngravedText size={12}>Forged Panel</EngravedText>
-            <Text style={s.forgedBody}>
-              Six stacked marble layers: base, sheen, gold fleck, three veins.
-            </Text>
-          </View>
-        </ForgedSurface>
+        <SectionErrorBoundary label="ForgedSurface (panel)">
+          <ForgedSurface style={s.forgedPanel} radius={12}>
+            <View style={s.forgedInner}>
+              <SectionErrorBoundary label="EngravedText (panel title)">
+                <EngravedText size={12}>Forged Panel</EngravedText>
+              </SectionErrorBoundary>
+              <Text style={s.forgedBody}>
+                Six stacked marble layers: base, sheen, gold fleck, three veins.
+              </Text>
+            </View>
+          </ForgedSurface>
+        </SectionErrorBoundary>
 
         {/* ── ElectricDot ──────────────────────────────────────────── */}
         <Section title="ElectricDot — live signal, pulsing" />
-        <View style={s.dotRow}>
-          <ElectricDot />
-          <Text style={s.dotLabel}>System Live</Text>
-        </View>
+        <SectionErrorBoundary label="ElectricDot">
+          <View style={s.dotRow}>
+            <ElectricDot />
+            <Text style={s.dotLabel}>System Live</Text>
+          </View>
+        </SectionErrorBoundary>
 
         {/* ── Swatches ─────────────────────────────────────────────── */}
         <Section title="Tokens — every live value" />
-        {SWATCHES.map((group) => (
-          <View key={group.group} style={s.swatchGroup}>
-            <Text style={s.swatchGroupLabel}>{group.group}</Text>
-            {group.items.map((item) => (
-              <View key={`${group.group}-${item.label}`} style={s.swatchRow}>
-                <View style={[s.swatchChip, { backgroundColor: item.value }]} />
-                <Text style={s.swatchName}>{item.label}</Text>
-                <Text style={s.swatchValue}>{item.value}</Text>
+        <SectionErrorBoundary label="Swatches">
+          <View>
+            {SWATCHES.map((group) => (
+              <View key={group.group} style={s.swatchGroup}>
+                <Text style={s.swatchGroupLabel}>{group.group}</Text>
+                {group.items.map((item) => (
+                  <View key={`${group.group}-${item.label}`} style={s.swatchRow}>
+                    <View style={[s.swatchChip, { backgroundColor: item.value }]} />
+                    <Text style={s.swatchName}>{item.label}</Text>
+                    <Text style={s.swatchValue}>{item.value}</Text>
+                  </View>
+                ))}
               </View>
             ))}
           </View>
-        ))}
+        </SectionErrorBoundary>
 
         <View style={s.footer} />
       </ScrollView>
@@ -176,6 +214,8 @@ function Section({ title }: { title: string }) {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0a0a0a' },
 
+  barWrap: { position: 'relative', width: '100%' },
+  backHit: { position: 'absolute', left: 16, top: 0, bottom: 0, justifyContent: 'center' },
   bar: { width: '100%' },
   barInner: {
     flexDirection: 'row',

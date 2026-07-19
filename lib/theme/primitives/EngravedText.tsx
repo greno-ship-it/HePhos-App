@@ -54,13 +54,25 @@ export function EngravedText({ children, size = 18, style }: EngravedTextProps) 
   const trackingPx = size * engraveTracking;
   const chars = [...label];
 
-  // Per-glyph advances + accumulated x positions.
-  const advances = chars.map((c) => font.measureText(c).width + trackingPx);
+  // ADVANCE widths, not glyph bounds.
+  //
+  // measureText() returns the tight ink bounds of the glyph, which is ZERO for a
+  // space and slightly narrow for everything else — words ran together. getGlyphWidths()
+  // returns the true horizontal advance per glyph, which is what pen positioning needs.
+  //
+  // Guarded by a length check: getGlyphIDs collapses surrogate pairs, so if the glyph
+  // count ever disagrees with the code-point count we fall back to per-char measurement
+  // rather than mis-indexing.
+  const glyphIds = font.getGlyphIDs(label);
+  const glyphWidths = font.getGlyphWidths(glyphIds);
+  const advancesUsable = glyphWidths.length === chars.length;
+
   const positions: number[] = [];
   let cursor = 0;
-  for (const adv of advances) {
+  for (let i = 0; i < chars.length; i++) {
     positions.push(cursor);
-    cursor += adv;
+    const advance = advancesUsable ? glyphWidths[i] : font.measureText(chars[i]).width;
+    cursor += advance + trackingPx;
   }
   const textWidth = Math.max(cursor - trackingPx, 0);
 
