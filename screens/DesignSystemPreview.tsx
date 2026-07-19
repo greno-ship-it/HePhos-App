@@ -21,14 +21,18 @@
 // Material source of truth: that repo's src/app/globals.css
 
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-// SKIA-DISABLED — restore this import block together with the sections below.
-// import {
-//   ConcreteCard,
-//   ElectricDot,
-//   EngravedText,
-//   ForgedSurface,
-//   GunmetalButton,
-// } from '../lib/theme/primitives';
+// BISECT STEP 1 — ElectricDot ONLY.
+//
+// Imported from its own module, NOT from '../lib/theme/primitives'. That barrel
+// re-exports every primitive, so importing from it would evaluate ALL the Skia
+// modules at once and destroy the isolation.
+import { ElectricDot } from '../lib/theme/primitives/ElectricDot';
+
+// SKIA-DISABLED — remaining primitives (import each from its own module as re-enabled):
+// import { ConcreteCard } from '../lib/theme/primitives/ConcreteCard';
+// import { EngravedText } from '../lib/theme/primitives/EngravedText';
+// import { ForgedSurface } from '../lib/theme/primitives/ForgedSurface';
+// import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
 // Custom font families are also dropped from this screen's styles, so the bisect
 // isolates Skia without expo-font as a second variable. Restore alongside the
 // primitives if needed.
@@ -208,15 +212,14 @@ export function DesignSystemPreview({ onBack }: Props) {
         </SectionErrorBoundary>
         */}
 
-        {/* SKIA-DISABLED — ElectricDot:
-        <Section title="ElectricDot — live signal, pulsing" />
+        {/* ── BISECT STEP 1: ElectricDot — RE-ENABLED ──────────────── */}
+        <Section title="ElectricDot — live signal, pulsing (BISECT STEP 1)" />
         <SectionErrorBoundary label="ElectricDot">
           <View style={s.dotRow}>
             <ElectricDot />
             <Text style={s.dotLabel}>System Live</Text>
           </View>
         </SectionErrorBoundary>
-        */}
 
         {/* ── Swatches — pure RN, no Skia ──────────────────────────── */}
         <Section title="Tokens — every live value (plain RN)" />
