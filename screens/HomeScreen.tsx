@@ -8,7 +8,7 @@
 // Cached data is readable forever — an offline first-run with no cache is the only
 // truly empty state.
 
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -24,7 +24,6 @@ import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/
 import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
 import { CaptureScreen } from './CaptureScreen';
-import { DesignSystemPreview } from './DesignSystemPreview';
 import { FeedScreen } from './FeedScreen';
 import { IncidentScreen } from './IncidentScreen';
 import { MyJobScreen } from './MyJobScreen';
@@ -32,6 +31,14 @@ import { PTOScreen } from './PTOScreen';
 import { PunchCard } from './PunchCard';
 import { QuickRequestModal } from './QuickRequestModal';
 import { TaskTraceScreen } from './TaskTraceScreen';
+
+// Lazy so the design-system preview — and the whole Skia dependency it pulls in —
+// stays OUT of the boot path. Login, punch and capture must not carry a Skia
+// dependency; a Skia init problem can then only affect the preview screen itself.
+// Named export, so map it onto `default` for React.lazy.
+const DesignSystemPreview = lazy(() =>
+  import('./DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview })),
+);
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 type Range = 'day' | 'week';
@@ -182,7 +189,17 @@ export function HomeScreen() {
   }
 
   if (designOpen) {
-    return <DesignSystemPreview onBack={() => setDesignOpen(false)} />;
+    return (
+      <Suspense
+        fallback={
+          <View style={s.centered}>
+            <ActivityIndicator color="#c9a063" />
+          </View>
+        }
+      >
+        <DesignSystemPreview onBack={() => setDesignOpen(false)} />
+      </Suspense>
+    );
   }
 
   return (

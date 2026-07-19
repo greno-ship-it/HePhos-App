@@ -22,9 +22,27 @@ type Screen = 'loading' | 'login' | 'app';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('loading');
-  // Cinzel / Cormorant Garamond / Inter — the material language's type. Render is
-  // gated on these below so no surface paints in the fallback system face first.
-  const [fontsLoaded] = useFonts(fontMap);
+
+  // Cinzel / Cormorant Garamond / Inter — the material language's type.
+  //
+  // Render is deliberately NOT gated on these. Fonts are cosmetic; the punch clock,
+  // incident reporting and capture are load-bearing, and must never sit behind a
+  // non-critical dependency. RN re-renders when useFonts resolves, so custom faces
+  // swap in on their own; until then the system face shows. A font failure degrades
+  // typography and nothing else.
+  const [fontsLoaded, fontError] = useFonts(fontMap);
+
+  // Surface a font failure once so a missing typeface is diagnosable instead of
+  // silently looking "wrong" on device.
+  useEffect(() => {
+    if (fontError) {
+      console.warn(
+        '[fonts] material typefaces failed to load — falling back to system faces. ' +
+          'Typography is degraded; punch/capture are unaffected.',
+        fontError,
+      );
+    }
+  }, [fontError]);
 
   useEffect(() => {
     async function boot() {
@@ -92,7 +110,7 @@ export default function App() {
     setScreen('login');
   }
 
-  if (screen === 'loading' || !fontsLoaded) {
+  if (screen === 'loading') {
     return (
       <View style={styles.loading}>
         <StatusBar barStyle="light-content" backgroundColor="#0a0a0a" />
