@@ -24,6 +24,7 @@ import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/
 import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
 import { CaptureScreen } from './CaptureScreen';
+import { DesignSystemPreview } from './DesignSystemPreview';
 import { FeedScreen } from './FeedScreen';
 import { IncidentScreen } from './IncidentScreen';
 import { MyJobScreen } from './MyJobScreen';
@@ -67,6 +68,7 @@ export function HomeScreen() {
   const [incidentOpen, setIncidentOpen] = useState(false);
   const [ptoOpen, setPtoOpen] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false); // INSTRUMENT-001 debug view
+  const [designOpen, setDesignOpen] = useState(false); // Slice 1 design-system preview
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +179,10 @@ export function HomeScreen() {
 
   if (traceOpen) {
     return <TaskTraceScreen onBack={() => setTraceOpen(false)} />;
+  }
+
+  if (designOpen) {
+    return <DesignSystemPreview onBack={() => setDesignOpen(false)} />;
   }
 
   return (
@@ -333,6 +339,13 @@ export function HomeScreen() {
             >
               <Text style={s.chooserItemText}>Diagnostics — task trace</Text>
               <Text style={s.chooserItemSub}>Background-capture breadcrumb (INSTRUMENT-001)</Text>
+            </Pressable>
+            <Pressable
+              style={s.chooserItem}
+              onPress={() => { setPlusOpen(false); setDesignOpen(true); }}
+            >
+              <Text style={s.chooserItemText}>Design System</Text>
+              <Text style={s.chooserItemSub}>Material primitives + token swatches</Text>
             </Pressable>
           </Pressable>
         </Pressable>

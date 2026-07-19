@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useFonts } from 'expo-font';
 // Side-effect import: registers the background-location TaskManager task at app load, so it
 // exists when the OS relaunches the JS to deliver a fix (even after the app was killed).
 import './lib/backgroundLocation';
@@ -7,6 +8,7 @@ import { attemptRefresh } from './lib/api';
 import { onAuthFailure } from './lib/authEvents';
 import * as captureController from './lib/captureController';
 import { refreshPolicy } from './lib/policy';
+import { fontMap } from './lib/theme/fonts';
 import {
   clearArborTokens,
   isTokenExpired,
@@ -20,6 +22,9 @@ type Screen = 'loading' | 'login' | 'app';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('loading');
+  // Cinzel / Cormorant Garamond / Inter — the material language's type. Render is
+  // gated on these below so no surface paints in the fallback system face first.
+  const [fontsLoaded] = useFonts(fontMap);
 
   useEffect(() => {
     async function boot() {
@@ -87,7 +92,7 @@ export default function App() {
     setScreen('login');
   }
 
-  if (screen === 'loading') {
+  if (screen === 'loading' || !fontsLoaded) {
     return (
       <View style={styles.loading}>
         <StatusBar barStyle="light-content" backgroundColor="#0a0a0a" />

@@ -55,7 +55,8 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      "expo-task-manager"
+      "expo-task-manager",
+      "expo-font"
     ],
     "extra": {
       "eas": {
