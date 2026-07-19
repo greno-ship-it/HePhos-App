@@ -14,7 +14,7 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "APP_API_BASE_URL": "http://100.68.6.37:8080"
+        "APP_API_BASE_URL": "https://api.hephos.pro"
       }
     },
     "production": {
