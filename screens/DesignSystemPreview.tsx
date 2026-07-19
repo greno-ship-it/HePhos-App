@@ -1,21 +1,38 @@
 // DesignSystemPreview — the mobile mirror of the web's /design-system page.
 //
-// Slice 1 deliverable: every material primitive rendered side by side with a
-// labeled swatch of every live token, so the mobile material language can be
-// held next to the web app and tuned.
+// ╔══════════════════════════════════════════════════════════════════════════╗
+// ║  BISECT BUILD — ALL SKIA REMOVED                                         ║
+// ║                                                                          ║
+// ║  The Design System crash is Hermes heap corruption surfacing in          ║
+// ║  String.prototype.split() with no Skia frame in the stack. split() is    ║
+// ║  the victim, not the cause: it allocates, touches a damaged heap, and    ║
+// ║  dies. Skia is the only new native module in this binary.                ║
+// ║                                                                          ║
+// ║  Every Skia primitive is commented out below (NOT deleted) so it can be  ║
+// ║  re-added one at a time. What remains is pure React Native.              ║
+// ║                                                                          ║
+// ║    Renders fine  -> Skia is the trigger; bisect which primitive.         ║
+// ║    Still crashes -> NOT Skia; corruption is elsewhere.                   ║
+// ║                                                                          ║
+// ║  TO RESTORE: uncomment the import block and each SKIA-DISABLED section.  ║
+// ╚══════════════════════════════════════════════════════════════════════════╝
 //
 // Reference: D:\GitHub\Beam-and-Stone-OS\frontend\src\app\design-system\page.tsx
 // Material source of truth: that repo's src/app/globals.css
 
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import {
-  ConcreteCard,
-  ElectricDot,
-  EngravedText,
-  ForgedSurface,
-  GunmetalButton,
-} from '../lib/theme/primitives';
-import { concrete, electric, fontFamily, gold, gunmetal, marble } from '../lib/theme/tokens';
+// SKIA-DISABLED — restore this import block together with the sections below.
+// import {
+//   ConcreteCard,
+//   ElectricDot,
+//   EngravedText,
+//   ForgedSurface,
+//   GunmetalButton,
+// } from '../lib/theme/primitives';
+// Custom font families are also dropped from this screen's styles, so the bisect
+// isolates Skia without expo-font as a second variable. Restore alongside the
+// primitives if needed.
+import { concrete, electric, gold, gunmetal, marble } from '../lib/theme/tokens';
 import { SectionErrorBoundary } from '../components/ErrorBoundary';
 
 interface Swatch {
@@ -83,9 +100,30 @@ interface Props {
 export function DesignSystemPreview({ onBack }: Props) {
   return (
     <View style={s.root}>
-      {/* ForgedSurface as the top bar — the .forged black-marble chrome.
-          Back is rendered OUTSIDE the boundary and overlaid, so a failure in the
-          chrome (or in the engraved title) can never strand the user here. */}
+      {/* SMOKE TEST — pure RN, rendered first. If this appears, the screen mounted
+          and the module evaluated. */}
+      <View style={s.smoke}>
+        <Text style={s.smokeText}>DESIGN SYSTEM — smoke test OK</Text>
+        <Text style={s.smokeSub}>BISECT BUILD · all Skia disabled · pure RN only</Text>
+      </View>
+
+      {/* Plain-RN top bar. The ForgedSurface (Skia) bar it replaces is disabled below.
+          Back stays outside any boundary so nothing can strand the user here. */}
+      <View style={s.barWrap}>
+        <View style={s.plainBar}>
+          <View style={s.barInner}>
+            <View style={s.barSpacer} />
+            <Text style={s.plainBarTitle}>DESIGN SYSTEM</Text>
+            <View style={s.barSpacer} />
+          </View>
+        </View>
+
+        <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" style={s.backHit}>
+          <Text style={s.back}>‹ Back</Text>
+        </Pressable>
+      </View>
+
+      {/* SKIA-DISABLED — original ForgedSurface bar:
       <View style={s.barWrap}>
         <SectionErrorBoundary label="ForgedSurface (top bar)">
           <ForgedSurface style={s.bar} radius={0}>
@@ -98,23 +136,22 @@ export function DesignSystemPreview({ onBack }: Props) {
             </View>
           </ForgedSurface>
         </SectionErrorBoundary>
-
-        <Pressable
-          onPress={onBack}
-          hitSlop={12}
-          accessibilityRole="button"
-          style={s.backHit}
-        >
+        <Pressable onPress={onBack} hitSlop={12} style={s.backHit}>
           <Text style={s.back}>‹ Back</Text>
         </Pressable>
       </View>
+      */}
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content}>
-        {/* Each section gets its own boundary so ONE failing primitive shows a labeled
-            placeholder instead of taking down its siblings. The section titles sit
-            outside the boundaries so the page structure survives any failure. */}
+        <View style={s.notice}>
+          <Text style={s.noticeText}>
+            All Skia primitives are disabled in this build. Only the token swatches below
+            are rendered, in plain React Native. If this screen is stable, Skia is the
+            trigger for the crash.
+          </Text>
+        </View>
 
-        {/* ── EngravedText ─────────────────────────────────────────── */}
+        {/* SKIA-DISABLED — EngravedText:
         <Section title="EngravedText — Cinzel, gold ramp, incised" />
         <SectionErrorBoundary label="EngravedText">
           <View style={s.engraveStack}>
@@ -124,31 +161,29 @@ export function DesignSystemPreview({ onBack }: Props) {
             <EngravedText size={11}>System Live</EngravedText>
           </View>
         </SectionErrorBoundary>
+        */}
 
-        {/* ── ConcreteCard ─────────────────────────────────────────── */}
+        {/* SKIA-DISABLED — ConcreteCard:
         <Section title="ConcreteCard — cast concrete, gold rim" />
         <SectionErrorBoundary label="ConcreteCard">
           <ConcreteCard style={s.card}>
             <Text style={s.cardTitle}>Working container</Text>
-            <Text style={s.cardBody}>
-              Cast concrete surface with aggregate grain, rimmed in gold. Text uses the
-              concrete.text token for contrast against the light material.
-            </Text>
+            <Text style={s.cardBody}>Cast concrete surface with aggregate grain.</Text>
           </ConcreteCard>
         </SectionErrorBoundary>
+        */}
 
+        {/* SKIA-DISABLED — ConcreteCard + RimCurrent:
         <Section title="ConcreteCard + RimCurrent — charge travels, then rests" />
         <SectionErrorBoundary label="ConcreteCard + RimCurrent">
           <ConcreteCard style={s.card} rimCurrent>
             <Text style={s.cardTitle}>With rim current</Text>
-            <Text style={s.cardBody}>
-              A faint electric charge laps the rim every {'2.4s'}, then goes quiet for {'3.5s'}.
-              Disabled entirely under reduced motion.
-            </Text>
+            <Text style={s.cardBody}>A faint electric charge laps the rim periodically.</Text>
           </ConcreteCard>
         </SectionErrorBoundary>
+        */}
 
-        {/* ── GunmetalButton ───────────────────────────────────────── */}
+        {/* SKIA-DISABLED — GunmetalButton:
         <Section title="GunmetalButton — rest / active / disabled" />
         <SectionErrorBoundary label="GunmetalButton">
           <View style={s.buttonRow}>
@@ -157,8 +192,9 @@ export function DesignSystemPreview({ onBack }: Props) {
             <GunmetalButton label="Disabled" disabled onPress={() => {}} />
           </View>
         </SectionErrorBoundary>
+        */}
 
-        {/* ── ForgedSurface ────────────────────────────────────────── */}
+        {/* SKIA-DISABLED — ForgedSurface panel:
         <Section title="ForgedSurface — polished black marble chrome" />
         <SectionErrorBoundary label="ForgedSurface (panel)">
           <ForgedSurface style={s.forgedPanel} radius={12}>
@@ -166,14 +202,13 @@ export function DesignSystemPreview({ onBack }: Props) {
               <SectionErrorBoundary label="EngravedText (panel title)">
                 <EngravedText size={12}>Forged Panel</EngravedText>
               </SectionErrorBoundary>
-              <Text style={s.forgedBody}>
-                Six stacked marble layers: base, sheen, gold fleck, three veins.
-              </Text>
+              <Text style={s.forgedBody}>Six stacked marble layers.</Text>
             </View>
           </ForgedSurface>
         </SectionErrorBoundary>
+        */}
 
-        {/* ── ElectricDot ──────────────────────────────────────────── */}
+        {/* SKIA-DISABLED — ElectricDot:
         <Section title="ElectricDot — live signal, pulsing" />
         <SectionErrorBoundary label="ElectricDot">
           <View style={s.dotRow}>
@@ -181,9 +216,10 @@ export function DesignSystemPreview({ onBack }: Props) {
             <Text style={s.dotLabel}>System Live</Text>
           </View>
         </SectionErrorBoundary>
+        */}
 
-        {/* ── Swatches ─────────────────────────────────────────────── */}
-        <Section title="Tokens — every live value" />
+        {/* ── Swatches — pure RN, no Skia ──────────────────────────── */}
+        <Section title="Tokens — every live value (plain RN)" />
         <SectionErrorBoundary label="Swatches">
           <View>
             {SWATCHES.map((group) => (
@@ -214,9 +250,26 @@ function Section({ title }: { title: string }) {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0a0a0a' },
 
+  smoke: {
+    backgroundColor: '#0d1a0d',
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e3a1e',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  smokeText: { color: '#6ee7b7', fontSize: 13, fontWeight: '700', letterSpacing: 0.5 },
+  smokeSub: { color: '#3f6b52', fontSize: 10, marginTop: 2 },
+
   barWrap: { position: 'relative', width: '100%' },
   backHit: { position: 'absolute', left: 16, top: 0, bottom: 0, justifyContent: 'center' },
   bar: { width: '100%' },
+  plainBar: {
+    width: '100%',
+    backgroundColor: '#0e0e13',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(201,160,99,0.38)',
+  },
+  plainBarTitle: { color: gold.base, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
   barInner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -224,14 +277,22 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
-  back: { color: gold.base, fontSize: 14, fontFamily: fontFamily.body, width: 64 },
+  back: { color: gold.base, fontSize: 14, width: 64 },
   barSpacer: { width: 64 },
 
   scroll: { flex: 1 },
   content: { padding: 18, paddingBottom: 60 },
 
+  notice: {
+    borderWidth: 1,
+    borderColor: '#3a3410',
+    backgroundColor: '#161206',
+    borderRadius: 10,
+    padding: 12,
+  },
+  noticeText: { color: '#d6a94e', fontSize: 12, lineHeight: 17 },
+
   section: {
-    fontFamily: fontFamily.bodyMedium,
     fontSize: 11,
     letterSpacing: 1.4,
     textTransform: 'uppercase',
@@ -243,48 +304,21 @@ const s = StyleSheet.create({
   engraveStack: { gap: 2 },
 
   card: { marginBottom: 4 },
-  cardTitle: {
-    fontFamily: fontFamily.bodyBold,
-    fontSize: 16,
-    color: concrete.text,
-    marginBottom: 6,
-  },
-  cardBody: {
-    fontFamily: fontFamily.body,
-    fontSize: 13,
-    lineHeight: 19,
-    color: concrete.text,
-    opacity: 0.75,
-  },
+  cardTitle: { fontSize: 16, color: concrete.text, marginBottom: 6 },
+  cardBody: { fontSize: 13, lineHeight: 19, color: concrete.text, opacity: 0.75 },
 
   buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
 
   forgedPanel: { width: '100%' },
   forgedInner: { padding: 18 },
-  forgedBody: {
-    fontFamily: fontFamily.body,
-    fontSize: 12,
-    lineHeight: 18,
-    color: '#8a8a8a',
-    marginTop: 8,
-  },
+  forgedBody: { fontSize: 12, lineHeight: 18, color: '#8a8a8a', marginTop: 8 },
 
   dotRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  dotLabel: { fontFamily: fontFamily.body, fontSize: 13, color: '#9a9a9a' },
+  dotLabel: { fontSize: 13, color: '#9a9a9a' },
 
   swatchGroup: { marginBottom: 18 },
-  swatchGroupLabel: {
-    fontFamily: fontFamily.bodyMedium,
-    fontSize: 12,
-    color: gold.base,
-    marginBottom: 8,
-  },
-  swatchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 5,
-    gap: 12,
-  },
+  swatchGroupLabel: { fontSize: 12, color: gold.base, marginBottom: 8 },
+  swatchRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 12 },
   swatchChip: {
     width: 34,
     height: 22,
@@ -292,8 +326,8 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.18)',
   },
-  swatchName: { fontFamily: fontFamily.body, fontSize: 13, color: '#c8c8c8', flex: 1 },
-  swatchValue: { fontFamily: fontFamily.body, fontSize: 11, color: '#5f5f5f' },
+  swatchName: { fontSize: 13, color: '#c8c8c8', flex: 1 },
+  swatchValue: { fontSize: 11, color: '#5f5f5f' },
 
   footer: { height: 40 },
 });
