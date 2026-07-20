@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   SafeAreaView,
   StatusBar,
@@ -12,7 +11,12 @@ import {
 import { AuthError, authedFetch } from '../lib/api';
 import { clearLastSurface, getLastSurface, setLastSurface } from '../lib/prefs';
 import { registerForPush } from '../lib/pushRegister';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { EngravedText } from '../lib/theme/primitives/EngravedText';
+import { ForgedSurface } from '../lib/theme/primitives/ForgedSurface';
+import { fontFamily, gold } from '../lib/theme/tokens';
 import { HomeScreen } from './HomeScreen';
+import { NavPanel } from './NavPanel';
 import { CivicScreen } from './surfaces/CivicScreen';
 import { DigitalHomeScreen } from './surfaces/DigitalHomeScreen';
 import { MetisScreen } from './surfaces/MetisScreen';
@@ -64,7 +68,7 @@ export function AppShell({ onSignOut }: Props) {
   const [shellState, setShellState]     = useState<ShellState>('loading');
   const [identity, setIdentity]         = useState<WhoamiResponse | null>(null);
   const [currentSurface, setCurrent]    = useState('');
-  const [menuOpen, setMenuOpen]         = useState(false);
+  const [navOpen, setNavOpen]           = useState(false);
   const [errorMsg, setErrorMsg]         = useState('');
 
   useEffect(() => {
@@ -106,7 +110,7 @@ export function AppShell({ onSignOut }: Props) {
 
   async function handleSwitch(surface: string) {
     setCurrent(surface);
-    setMenuOpen(false);
+    setNavOpen(false);
     await setLastSurface(surface);
   }
 
@@ -121,7 +125,7 @@ export function AppShell({ onSignOut }: Props) {
       <View style={s.centered}>
         <StatusBar barStyle="light-content" backgroundColor="#0a0a0a" />
         <Text style={s.wordmark}>HePhos</Text>
-        <ActivityIndicator color="#c9a063" style={{ marginTop: 20 }} />
+        <ActivityIndicator color={gold.base} style={{ marginTop: 20 }} />
         <Text style={s.loadingLabel}>Resolving identity…</Text>
       </View>
     );
@@ -168,89 +172,63 @@ export function AppShell({ onSignOut }: Props) {
     );
   }
 
-  // ── Active surface (single or multi) ─────────────────────────────────────
-  const isMulti     = id.surfaces.length > 1;
+  // ── Active surface ───────────────────────────────────────────────────────
   const currentLabel = SURFACE_LABEL[currentSurface] ?? currentSurface;
-  // Single-surface users have no surface switcher — label the menu with their name so the
-  // account sheet (which holds Sign Out) is discoverable instead of a cryptic ≡.
-  const firstName   = (id.display_name || 'Account').trim().split(/\s+/)[0];
+
+  // The bar's contents, shared by the Skia chrome and its plain-RN fallback.
+  const barContents = (
+    <View style={s.headerInner}>
+      <Pressable
+        style={s.menuBtn}
+        onPress={() => setNavOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Open navigation"
+      >
+        <View style={s.burgerLine} />
+        <View style={s.burgerLine} />
+        <View style={s.burgerLine} />
+      </Pressable>
+
+      <View style={s.headerCenter}>
+        <ErrorBoundary fallback={<Text style={s.wordmarkSmall}>HEPHOS</Text>}>
+          <EngravedText size={13}>HePhos</EngravedText>
+        </ErrorBoundary>
+      </View>
+
+      <View style={s.surfaceTag}>
+        <Text style={s.surfaceTagText} numberOfLines={1}>{currentLabel}</Text>
+      </View>
+    </View>
+  );
 
   return (
     <SafeAreaView style={s.shell}>
       <StatusBar barStyle="light-content" backgroundColor="#0a0a0a" />
 
-      {/* Persistent header */}
-      <View style={s.header}>
-        <Text style={s.headerWordmark}>HePhos</Text>
-        <Pressable
-          style={s.menuBtn}
-          onPress={() => setMenuOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Account menu and sign out"
-        >
-          <Text style={s.menuBtnText}>
-            {isMulti ? `${currentLabel} ▾` : `${firstName} ▾`}
-          </Text>
-        </Pressable>
-      </View>
+      {/* Chrome. Skia is now on the boot path because the shell itself uses it, so
+          the bar degrades to a plain marble-coloured header if Skia ever fails —
+          a broken bar must never stand between a crew member and the punch clock. */}
+      <ErrorBoundary fallback={<View style={s.headerFallback}>{barContents}</View>}>
+        <ForgedSurface style={s.header} radius={0}>
+          {barContents}
+        </ForgedSurface>
+      </ErrorBoundary>
 
       {/* Surface content — full remaining height */}
       <View style={s.surfaceArea}>
         <SurfaceContent surface={currentSurface} />
       </View>
 
-      {/* Identity / switcher modal */}
-      <Modal
-        visible={menuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}
-      >
-        {/* Outer Pressable = dark overlay; tap dismisses */}
-        <Pressable style={s.overlay} onPress={() => setMenuOpen(false)}>
-          {/* Inner Pressable = sheet; onPress no-op stops overlay from firing */}
-          <Pressable style={s.sheet} onPress={() => {}}>
-
-            {/* Who am I */}
-            <View style={s.sheetIdentity}>
-              <Text style={s.sheetDisplayName}>{id.display_name}</Text>
-              <Text style={s.sheetSub}>{id.party_id}</Text>
-            </View>
-
-            {/* Surface switcher — multi-surface only */}
-            {isMulti && (
-              <View style={s.sheetSection}>
-                <Text style={s.sheetSectionLabel}>Switch Surface</Text>
-                {id.surfaces.map((surf) => (
-                  <Pressable
-                    key={surf}
-                    style={s.surfaceItem}
-                    onPress={() => handleSwitch(surf)}
-                  >
-                    <Text
-                      style={[
-                        s.surfaceItemText,
-                        surf === currentSurface && s.surfaceItemActive,
-                      ]}
-                    >
-                      {SURFACE_LABEL[surf] ?? surf}
-                    </Text>
-                    {surf === currentSurface && (
-                      <Text style={s.checkmark}>✓</Text>
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            )}
-
-            {/* Sign out */}
-            <Pressable style={s.sheetSignOut} onPress={handleSignOut}>
-              <Text style={s.sheetSignOutText}>Sign Out</Text>
-            </Pressable>
-
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <NavPanel
+        visible={navOpen}
+        onClose={() => setNavOpen(false)}
+        surfaces={id.surfaces}
+        currentSurface={currentSurface}
+        onSwitchSurface={handleSwitch}
+        displayName={id.display_name}
+        partyId={id.party_id}
+        onSignOut={handleSignOut}
+      />
     </SafeAreaView>
   );
 }
@@ -261,7 +239,7 @@ const s = StyleSheet.create({
     flex: 1, backgroundColor: '#0a0a0a',
     alignItems: 'center', justifyContent: 'center', padding: 28,
   },
-  wordmark: { fontSize: 30, fontWeight: '700', color: '#c9a063', letterSpacing: 3, marginBottom: 6 },
+  wordmark: { fontSize: 30, fontWeight: '700', color: gold.base, letterSpacing: 3, marginBottom: 6 },
   loadingLabel: { marginTop: 12, color: '#444', fontSize: 13, letterSpacing: 0.5 },
   errorCard: {
     width: '100%', backgroundColor: '#1a0909',
@@ -291,50 +269,48 @@ const s = StyleSheet.create({
 
   // Active shell
   shell: { flex: 1, backgroundColor: '#0a0a0a' },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 18, paddingVertical: 12,
-    borderBottomWidth: 1, borderBottomColor: '#1a1a1a',
-    backgroundColor: '#0a0a0a',
-  },
-  headerWordmark: { fontSize: 15, fontWeight: '700', color: '#c9a063', letterSpacing: 2 },
-  menuBtn: {
-    paddingVertical: 6, paddingHorizontal: 12,
-    borderRadius: 8, borderWidth: 1, borderColor: '#2a2a2a',
-  },
-  menuBtnText: { color: '#999', fontSize: 12, letterSpacing: 0.3 },
-  surfaceArea: { flex: 1 },
 
-  // Modal
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
-  sheet: {
-    backgroundColor: '#111',
-    borderTopLeftRadius: 20, borderTopRightRadius: 20,
-    borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#222',
-    padding: 24, paddingBottom: 40,
+  header: { width: '100%' },
+  // Plain-RN degradation: marble-mid flat + gold seam colour on the underside.
+  headerFallback: {
+    width: '100%',
+    backgroundColor: '#0e0e13',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(201,160,99,0.38)',
   },
-  sheetIdentity: {
-    marginBottom: 22, paddingBottom: 18,
-    borderBottomWidth: 1, borderBottomColor: '#1e1e1e',
+  headerInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-  sheetDisplayName: { fontSize: 18, fontWeight: '600', color: '#e8e8e8', marginBottom: 3 },
-  sheetSub: { fontSize: 12, color: '#555' },
-  sheetSection: { marginBottom: 16 },
-  sheetSectionLabel: {
-    fontSize: 10, color: '#444', letterSpacing: 1.5,
-    textTransform: 'uppercase', marginBottom: 10,
+  headerCenter: { flex: 1, alignItems: 'center' },
+  wordmarkSmall: {
+    fontFamily: fontFamily.engrave,
+    fontSize: 13,
+    letterSpacing: 2,
+    color: gold.base,
   },
-  surfaceItem: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 13, paddingHorizontal: 2,
-    borderBottomWidth: 1, borderBottomColor: '#181818',
+
+  menuBtn: { width: 44, paddingVertical: 6, gap: 4 },
+  burgerLine: {
+    width: 18,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: 'rgba(201,160,99,0.85)',
   },
-  surfaceItemText: { fontSize: 15, color: '#777' },
-  surfaceItemActive: { color: '#c9a063', fontWeight: '600' },
-  checkmark: { color: '#c9a063', fontSize: 14 },
-  sheetSignOut: {
-    marginTop: 10, paddingVertical: 14, alignItems: 'center',
-    borderRadius: 10, borderWidth: 1, borderColor: '#3d1a1a', backgroundColor: '#160b0b',
+
+  surfaceTag: {
+    width: 76,
+    alignItems: 'flex-end',
   },
-  sheetSignOutText: { color: '#e0803a', fontSize: 14, fontWeight: '700', letterSpacing: 0.5 },
+  surfaceTagText: {
+    fontFamily: fontFamily.bodyMedium,
+    fontSize: 10,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    color: 'rgba(232,236,242,0.6)',
+  },
+
+  surfaceArea: { flex: 1 },
 });

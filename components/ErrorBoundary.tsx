@@ -24,6 +24,17 @@ interface Props {
   onBack?: () => void;
   /** inline variant: labels the failing section and keeps siblings alive */
   label?: string;
+  /**
+   * Graceful-degradation variant: render this instead of an error report.
+   *
+   * Used for app CHROME — the top bar and nav are built from Skia, and a Skia
+   * failure must not brick a field app whose punch clock people depend on. With a
+   * fallback the chrome silently degrades to plain RN and the app stays usable.
+   * The error is still console.error'd, never swallowed silently.
+   *
+   * Do NOT use this for the design-system preview — there we want the error VISIBLE.
+   */
+  fallback?: ReactNode;
 }
 
 interface State {
@@ -55,9 +66,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     const { error, componentStack } = this.state;
-    const { children, onBack, label } = this.props;
+    const { children, onBack, label, fallback } = this.props;
 
     if (!error) return <>{children}</>;
+
+    // Chrome degradation — render the plain-RN substitute, keep the app usable.
+    if (fallback !== undefined) return <>{fallback}</>;
 
     const message = error.message || String(error);
 

@@ -23,7 +23,11 @@ import { grantExpired, loadPacket } from '../lib/packet';
 import type { JobPacket, PacketSource, ScheduleEntry, WorkPacket } from '../lib/packet';
 import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
-import { ErrorBoundary } from '../components/ErrorBoundary';
+import { ErrorBoundary, SectionErrorBoundary } from '../components/ErrorBoundary';
+import { ConcreteCard } from '../lib/theme/primitives/ConcreteCard';
+import { EngravedText } from '../lib/theme/primitives/EngravedText';
+import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
+import { concrete, electric, fontFamily, gold } from '../lib/theme/tokens';
 import { CaptureScreen } from './CaptureScreen';
 import { FeedScreen } from './FeedScreen';
 import { IncidentScreen } from './IncidentScreen';
@@ -236,28 +240,28 @@ export function HomeScreen() {
 
       {/* Band 2 — Assignments */}
       <View style={s.bandHeader}>
-        <Text style={s.bandTitle}>Assignments</Text>
+        <SectionErrorBoundary label="Band title">
+          <EngravedText size={12}>Assignments</EngravedText>
+        </SectionErrorBoundary>
         <View style={s.toggle}>
           {(['day', 'week'] as Range[]).map((r) => (
-            <Pressable
+            <GunmetalButton
               key={r}
-              style={[s.toggleBtn, range === r && s.toggleBtnActive]}
+              label={r === 'day' ? 'Today' : 'Week'}
+              active={range === r}
               onPress={() => setRange(r)}
-            >
-              <Text style={[s.toggleText, range === r && s.toggleTextActive]}>
-                {r === 'day' ? 'Today' : 'Week'}
-              </Text>
-            </Pressable>
+              style={s.toggleBtn}
+            />
           ))}
         </View>
       </View>
 
       {entries.length === 0 ? (
-        <View style={s.emptyCard}>
+        <ConcreteCard>
           <Text style={s.emptyCardText}>
             {range === 'day' ? 'Nothing scheduled today.' : 'Nothing scheduled this week.'}
           </Text>
-        </View>
+        </ConcreteCard>
       ) : (
         <ScrollView
           horizontal
@@ -270,20 +274,24 @@ export function HomeScreen() {
             return (
               <Pressable
                 key={entry.id}
-                style={[s.assignCard, tappable && s.assignCardTappable]}
                 onPress={() => openEntry(entry)}
                 disabled={!tappable}
+                style={({ pressed }) => [s.assignPress, pressed && tappable && s.assignPressed]}
               >
-                <Text style={s.assignTime}>
-                  {range === 'week' ? fmtEntryDay(entry) : fmtEntryTime(entry)}
-                </Text>
-                <Text style={s.assignName} numberOfLines={2}>
-                  {job?.name ?? entry.title ?? 'Assignment'}
-                </Text>
-                {entry.team_label ? (
-                  <Text style={s.assignTeam} numberOfLines={1}>{entry.team_label}</Text>
-                ) : null}
-                {tappable ? <Text style={s.assignChevron}>Open ›</Text> : null}
+                {/* Working container — cast concrete, gold rim. Text flips to the
+                    dark concrete.text token against the light material. */}
+                <ConcreteCard style={s.assignCard}>
+                  <Text style={s.assignTime}>
+                    {range === 'week' ? fmtEntryDay(entry) : fmtEntryTime(entry)}
+                  </Text>
+                  <Text style={s.assignName} numberOfLines={2}>
+                    {job?.name ?? entry.title ?? 'Assignment'}
+                  </Text>
+                  {entry.team_label ? (
+                    <Text style={s.assignTeam} numberOfLines={1}>{entry.team_label}</Text>
+                  ) : null}
+                  {tappable ? <Text style={s.assignChevron}>Open ›</Text> : null}
+                </ConcreteCard>
               </Pressable>
             );
           })}
@@ -292,23 +300,32 @@ export function HomeScreen() {
 
       {/* Band 3 — Feed */}
       <View style={s.bandHeader}>
-        <Text style={s.bandTitle}>Feed</Text>
+        <SectionErrorBoundary label="Band title">
+          <EngravedText size={12}>Feed</EngravedText>
+        </SectionErrorBoundary>
         {feedUnacked && feedUnacked > 0 ? (
           <View style={s.feedBadge}>
             <Text style={s.feedBadgeText}>{feedUnacked} to acknowledge</Text>
           </View>
         ) : null}
       </View>
-      <Pressable style={s.feedCard} onPress={() => setFeedOpen(true)}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.feedCardText}>Company feed</Text>
-          <Text style={s.feedCardHint}>
-            {feedUnacked && feedUnacked > 0
-              ? `${feedUnacked} safety item${feedUnacked === 1 ? '' : 's'} need your acknowledgement`
-              : 'Announcements, safety alerts, crew rooms'}
-          </Text>
-        </View>
-        <Text style={s.feedChevron}>›</Text>
+      <Pressable
+        onPress={() => setFeedOpen(true)}
+        style={({ pressed }) => [pressed && s.assignPressed]}
+      >
+        <ConcreteCard>
+          <View style={s.feedRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.feedCardText}>Company feed</Text>
+              <Text style={s.feedCardHint}>
+                {feedUnacked && feedUnacked > 0
+                  ? `${feedUnacked} safety item${feedUnacked === 1 ? '' : 's'} need your acknowledgement`
+                  : 'Announcements, safety alerts, crew rooms'}
+              </Text>
+            </View>
+            <Text style={s.feedChevron}>›</Text>
+          </View>
+        </ConcreteCard>
       </Pressable>
 
       <Text style={s.syncNote}>
@@ -449,35 +466,42 @@ const s = StyleSheet.create({
     letterSpacing: 1.5, textTransform: 'uppercase',
   },
 
-  // Day/Week toggle
-  toggle: {
-    flexDirection: 'row',
-    backgroundColor: '#0e0e0e',
-    borderWidth: 1, borderColor: '#1c1c1c',
-    borderRadius: 9,
-    padding: 2,
-  },
-  toggleBtn: { paddingVertical: 5, paddingHorizontal: 14, borderRadius: 7 },
-  toggleBtnActive: { backgroundColor: '#1a2634' },
-  toggleText: { fontSize: 12, color: '#555', letterSpacing: 0.3 },
-  toggleTextActive: { color: '#4ea1ff', fontWeight: '600' },
+  // Day/Week toggle — gunmetal, "things you touch"
+  toggle: { flexDirection: 'row', gap: 6 },
+  toggleBtn: { paddingHorizontal: 12, paddingVertical: 6 },
 
-  // Assignment cards
-  cardRow: { gap: 12, paddingRight: 6 },
-  assignCard: {
-    width: 180,
-    backgroundColor: '#0e0e0e',
-    borderWidth: 1, borderColor: '#1a1a1a',
-    borderRadius: 14,
-    padding: 16,
-    minHeight: 132,
-    justifyContent: 'flex-start',
+  // Assignment cards — concrete working containers
+  cardRow: { gap: 12, paddingRight: 6, paddingVertical: 2 },
+  assignPress: { width: 190 },
+  assignPressed: { opacity: 0.88 },
+  assignCard: { width: 190, minHeight: 140 },
+  assignTime: {
+    fontFamily: fontFamily.bodyMedium,
+    fontSize: 12,
+    color: electric.core,
+    letterSpacing: 0.3,
+    marginBottom: 8,
   },
-  assignCardTappable: { borderColor: '#242424' },
-  assignTime: { fontSize: 12, color: '#4ea1ff', letterSpacing: 0.3, marginBottom: 8 },
-  assignName: { fontSize: 16, fontWeight: '600', color: '#e0e0e0', lineHeight: 21 },
-  assignTeam: { fontSize: 12, color: '#666', marginTop: 8 },
-  assignChevron: { fontSize: 12, color: '#c9a063', marginTop: 'auto', paddingTop: 12 },
+  assignName: {
+    fontFamily: fontFamily.bodyBold,
+    fontSize: 16,
+    color: concrete.text,
+    lineHeight: 21,
+  },
+  assignTeam: {
+    fontFamily: fontFamily.body,
+    fontSize: 12,
+    color: concrete.text,
+    opacity: 0.6,
+    marginTop: 8,
+  },
+  assignChevron: {
+    fontFamily: fontFamily.bodyMedium,
+    fontSize: 12,
+    color: gold.deep,
+    marginTop: 'auto',
+    paddingTop: 12,
+  },
 
   // Feed band-3 card
   feedBadge: {
@@ -485,24 +509,29 @@ const s = StyleSheet.create({
     borderRadius: 10, paddingVertical: 3, paddingHorizontal: 9,
   },
   feedBadgeText: { color: '#e0803a', fontSize: 11, fontWeight: '700' },
-  feedCard: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#0e0e0e', borderWidth: 1, borderColor: '#1a1a1a',
-    borderRadius: 14, padding: 18,
+  feedRow: { flexDirection: 'row', alignItems: 'center' },
+  feedCardText: {
+    fontFamily: fontFamily.bodyBold,
+    fontSize: 15,
+    color: concrete.text,
   },
-  feedCardText: { fontSize: 15, fontWeight: '600', color: '#e0e0e0' },
-  feedCardHint: { fontSize: 12, color: '#666', marginTop: 4, lineHeight: 17 },
-  feedChevron: { color: '#c9a063', fontSize: 22, marginLeft: 12 },
+  feedCardHint: {
+    fontFamily: fontFamily.body,
+    fontSize: 12,
+    color: concrete.text,
+    opacity: 0.65,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  feedChevron: { color: gold.deep, fontSize: 22, marginLeft: 12 },
 
-  // Empty cards
-  emptyCard: {
-    backgroundColor: '#0c0c0c',
-    borderWidth: 1, borderColor: '#161616',
-    borderRadius: 14,
-    padding: 18,
+  // Empty state inside a concrete card
+  emptyCardText: {
+    fontFamily: fontFamily.body,
+    fontSize: 14,
+    color: concrete.text,
+    opacity: 0.7,
   },
-  emptyCardText: { fontSize: 14, color: '#666' },
-  emptyCardHint: { fontSize: 12, color: '#3a3a3a', marginTop: 6, lineHeight: 17 },
 
   syncNote: {
     fontSize: 11, color: '#333', textAlign: 'center',
