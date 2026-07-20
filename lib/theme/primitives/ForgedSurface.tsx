@@ -15,6 +15,19 @@
 //
 // Skia's RadialGradient is circular; the CSS ellipses are reproduced by scaling
 // the shader about its own centre.
+//
+// ⚠ LAYOUT: children render inside a bare, auto-height View. A `flex: 1` child
+// nested in here therefore resolves against an auto-height parent and COLLAPSES TO
+// ZERO — the background still paints full size, so the failure looks like content
+// that silently vanished rather than a layout error. For a full-height container
+// (a side panel, a sheet), use ForgedSurface as a BACKGROUND LAYER instead:
+//
+//   <View style={{flex: 1}}>
+//     <ForgedSurface style={StyleSheet.absoluteFill} />
+//     <View style={{flex: 1}}>…content…</View>
+//   </View>
+//
+// Wrapping auto-height content (a top bar, a dropdown) is fine as-is.
 
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';

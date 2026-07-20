@@ -136,9 +136,17 @@ export function NavPanel({
         </Animated.View>
 
         <Animated.View style={[s.panelWrap, { transform: [{ translateX }] }]}>
+          {/* ForgedSurface is a BACKGROUND LAYER here, not a wrapper.
+              Its children render inside a bare auto-height View, so a flex:1 child
+              nested in it collapses to zero height — which silently emptied this
+              whole panel while the marble still painted and slid correctly.
+              Absolutely filling it and laying content out as a sibling decouples
+              the two entirely. */}
           <SectionErrorBoundary label="NavPanel chrome">
-            <ForgedSurface style={s.panel} bordered={false} radius={0}>
-              <View style={s.panelInner}>
+            <ForgedSurface style={StyleSheet.absoluteFill} bordered={false} radius={0} />
+          </SectionErrorBoundary>
+
+          <View style={s.panelInner}>
                 {/* Header */}
                 <View style={s.header}>
                   <EngravedText size={11}>Navigation</EngravedText>
@@ -215,9 +223,7 @@ export function NavPanel({
 
                   <GunmetalButton label="Sign Out" onPress={onSignOut} style={s.signOut} />
                 </View>
-              </View>
-            </ForgedSurface>
-          </SectionErrorBoundary>
+          </View>
         </Animated.View>
       </View>
     </Modal>
@@ -228,8 +234,15 @@ const s = StyleSheet.create({
   root: { flex: 1, flexDirection: 'row' },
   overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.72)' },
 
-  panelWrap: { width: PANEL_WIDTH, height: '100%' },
-  panel: { flex: 1, borderRightWidth: 1, borderRightColor: 'rgba(201,160,99,0.4)' },
+  // The gold right edge lives on the wrapper now that ForgedSurface is a background
+  // layer rather than the container.
+  panelWrap: {
+    width: PANEL_WIDTH,
+    height: '100%',
+    borderRightWidth: 1,
+    borderRightColor: 'rgba(201,160,99,0.4)',
+    overflow: 'hidden',
+  },
   panelInner: { flex: 1, paddingTop: 56 },
 
   header: { paddingHorizontal: 16, paddingBottom: 12 },
