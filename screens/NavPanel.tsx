@@ -39,6 +39,7 @@ import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
 import { electric, fontFamily, gold, motion } from '../lib/theme/tokens';
 import { useReducedMotion } from '../lib/theme/useReducedMotion';
 import { SectionErrorBoundary } from '../components/ErrorBoundary';
+import { DEPARTMENTS, HOME_DEPARTMENT } from '../lib/departments';
 
 const PANEL_WIDTH = Math.min(Dimensions.get('window').width * 0.84, 340);
 
@@ -49,28 +50,15 @@ const SURFACE_LABEL: Record<string, string> = {
   metis: 'Metis',
 };
 
-/** Mirrors upperNav in the web's LeftNavPanel. `live` = live ON THE WEB. */
-const PRO_SECTIONS: { label: string; liveOnWeb: boolean }[] = [
-  { label: 'Business', liveOnWeb: true },
-  { label: 'Operations', liveOnWeb: true },
-  { label: 'Map', liveOnWeb: true },
-  { label: 'Team', liveOnWeb: true },
-  { label: 'Finance', liveOnWeb: false },
-  { label: 'Supply Chain', liveOnWeb: false },
-  { label: 'Social', liveOnWeb: false },
-  { label: 'Marketing', liveOnWeb: false },
-  { label: 'Reporting & Analytics', liveOnWeb: false },
-  { label: 'Sentinel', liveOnWeb: false },
-  { label: 'Knowledge / Library', liveOnWeb: true },
-  { label: 'Settings / Integrations', liveOnWeb: false },
-];
-
 interface Props {
   visible: boolean;
   onClose: () => void;
   surfaces: string[];
   currentSurface: string;
   onSwitchSurface: (surface: string) => void;
+  /** active PRO department id; HOME_DEPARTMENT.id means the PRO home bands */
+  activeDepartment: string;
+  onSelectDepartment: (id: string) => void;
   displayName: string;
   partyId: string;
   onSignOut: () => void;
@@ -82,6 +70,8 @@ export function NavPanel({
   surfaces,
   currentSurface,
   onSwitchSurface,
+  activeDepartment,
+  onSelectDepartment,
   displayName,
   partyId,
   onSignOut,
@@ -187,15 +177,29 @@ export function NavPanel({
                     </>
                   ) : null}
 
-                  {/* PRO sections — structural parity with the web nav */}
-                  <Text style={s.groupLabel}>Pro sections</Text>
-                  {PRO_SECTIONS.map((item) => (
-                    <View key={item.label} style={s.row}>
-                      <View style={s.activeBar} />
-                      <Text style={[s.rowLabel, s.rowLabelMuted]}>{item.label}</Text>
-                      <Text style={s.soon}>{item.liveOnWeb ? 'web' : 'soon'}</Text>
-                    </View>
-                  ))}
+                  {/* Departments — the desktop nav's main sections. This build is
+                      fully access-granted, so every department is listed and
+                      reachable; per-user visibility arrives from the desktop admin
+                      page and should filter lib/departments, not this render. */}
+                  <Text style={s.groupLabel}>Departments</Text>
+                  {[HOME_DEPARTMENT, ...DEPARTMENTS].map((dept) => {
+                    const active = dept.id === activeDepartment;
+                    return (
+                      <Pressable
+                        key={dept.id}
+                        onPress={() => onSelectDepartment(dept.id)}
+                        style={s.row}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                      >
+                        <View style={[s.activeBar, active && s.activeBarOn]} />
+                        <Text style={[s.rowLabel, active && s.rowLabelActive]}>
+                          {dept.label}
+                        </Text>
+                        {active ? <View style={s.goldDot} /> : null}
+                      </Pressable>
+                    );
+                  })}
                 </ScrollView>
 
                 {/* Footer — live status, mirroring the web's glass panel */}

@@ -18,6 +18,8 @@ import { ForgedSurface } from '../lib/theme/primitives/ForgedSurface';
 import { GoldSeam } from '../lib/theme/primitives/GoldSeam';
 import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
 import { electric, fontFamily, gold } from '../lib/theme/tokens';
+import { HOME_DEPARTMENT, departmentLabel } from '../lib/departments';
+import { DepartmentScreen } from './DepartmentScreen';
 import { HomeScreen } from './HomeScreen';
 import { NavPanel } from './NavPanel';
 import { CivicScreen } from './surfaces/CivicScreen';
@@ -39,10 +41,14 @@ const SURFACE_LABEL: Record<string, string> = {
   metis:        'Metis',
 };
 
-function SurfaceContent({ surface }: { surface: string }) {
+function SurfaceContent({ surface, department }: { surface: string; department: string }) {
   switch (surface) {
     case 'digital_home': return <DigitalHomeScreen />;
-    case 'pro':          return <HomeScreen />;   // P1.1: PRO home (was ProScreen)
+    case 'pro':
+      // Departments only exist on the PRO surface. Home = the punch/assignments/feed bands.
+      return department === HOME_DEPARTMENT.id
+        ? <HomeScreen />
+        : <DepartmentScreen departmentId={department} label={departmentLabel(department)} />;
     case 'civic':        return <CivicScreen />;
     case 'metis':        return <MetisScreen />;
     default:
@@ -73,6 +79,7 @@ export function AppShell({ onSignOut }: Props) {
   const [currentSurface, setCurrent]    = useState('');
   const [navOpen, setNavOpen]           = useState(false);
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
+  const [department, setDepartment]     = useState(HOME_DEPARTMENT.id);
   const [errorMsg, setErrorMsg]         = useState('');
 
   useEffect(() => {
@@ -116,7 +123,15 @@ export function AppShell({ onSignOut }: Props) {
     setCurrent(surface);
     setNavOpen(false);
     setSurfaceMenuOpen(false);
+    // Departments are PRO-only; leaving PRO resets to Home so returning doesn't
+    // drop you into a department that isn't part of the surface you came back to.
+    setDepartment(HOME_DEPARTMENT.id);
     await setLastSurface(surface);
+  }
+
+  function handleSelectDepartment(id: string) {
+    setDepartment(id);
+    setNavOpen(false);
   }
 
   async function handleSignOut() {
@@ -282,7 +297,7 @@ export function AppShell({ onSignOut }: Props) {
 
       {/* Surface content — full remaining height */}
       <View style={s.surfaceArea}>
-        <SurfaceContent surface={currentSurface} />
+        <SurfaceContent surface={currentSurface} department={department} />
       </View>
 
       {surfaceMenu}
@@ -293,6 +308,8 @@ export function AppShell({ onSignOut }: Props) {
         surfaces={id.surfaces}
         currentSurface={currentSurface}
         onSwitchSurface={handleSwitch}
+        activeDepartment={department}
+        onSelectDepartment={handleSelectDepartment}
         displayName={id.display_name}
         partyId={id.party_id}
         onSignOut={handleSignOut}
