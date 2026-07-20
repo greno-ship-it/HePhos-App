@@ -96,9 +96,14 @@ export function NavPanel({
     }
     Animated.timing(slide, {
       toValue: visible ? 1 : 0,
-      duration: motion.slideDurationMs,
-      // --bs-ease-slide: cubic-bezier(0.22, 1, 0.36, 1)
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      // Was --bs-dur-slide (420ms) with --bs-ease-slide. Two problems, and the web
+      // already documents the second one (globals.css:612-615): --bs-ease-slide
+      // "front-loads ~94% of motion into the first ~220ms", so the panel arrived
+      // almost instantly no matter what duration was set. Switching to the longer
+      // --bs-section-slide-dur (900ms) AND --bs-section-slide-ease, the easeOutCubic
+      // the web added precisely so the duration governs perceived speed.
+      duration: motion.sectionSlideDurationMs,
+      easing: Easing.bezier(0.33, 1, 0.68, 1),
       useNativeDriver: true,
     }).start();
   }, [visible, reduced, slide]);

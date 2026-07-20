@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   SafeAreaView,
   StatusBar,
@@ -14,7 +15,9 @@ import { registerForPush } from '../lib/pushRegister';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { EngravedText } from '../lib/theme/primitives/EngravedText';
 import { ForgedSurface } from '../lib/theme/primitives/ForgedSurface';
-import { fontFamily, gold } from '../lib/theme/tokens';
+import { GoldSeam } from '../lib/theme/primitives/GoldSeam';
+import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
+import { electric, fontFamily, gold } from '../lib/theme/tokens';
 import { HomeScreen } from './HomeScreen';
 import { NavPanel } from './NavPanel';
 import { CivicScreen } from './surfaces/CivicScreen';
@@ -69,6 +72,7 @@ export function AppShell({ onSignOut }: Props) {
   const [identity, setIdentity]         = useState<WhoamiResponse | null>(null);
   const [currentSurface, setCurrent]    = useState('');
   const [navOpen, setNavOpen]           = useState(false);
+  const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const [errorMsg, setErrorMsg]         = useState('');
 
   useEffect(() => {
@@ -111,6 +115,7 @@ export function AppShell({ onSignOut }: Props) {
   async function handleSwitch(surface: string) {
     setCurrent(surface);
     setNavOpen(false);
+    setSurfaceMenuOpen(false);
     await setLastSurface(surface);
   }
 
@@ -175,9 +180,21 @@ export function AppShell({ onSignOut }: Props) {
   // ── Active surface ───────────────────────────────────────────────────────
   const currentLabel = SURFACE_LABEL[currentSurface] ?? currentSurface;
 
+  const isMulti = id.surfaces.length > 1;
+
   // The bar's contents, shared by the Skia chrome and its plain-RN fallback.
+  //
+  // The wordmark is absolutely centred rather than laid out between the burger and
+  // the surface control — those two have different widths, so a flex row would push
+  // it off-centre. pointerEvents none so it never eats taps meant for the controls.
   const barContents = (
     <View style={s.headerInner}>
+      <View style={s.wordmarkLayer} pointerEvents="none">
+        <ErrorBoundary fallback={<Text style={s.wordmarkFallback}>HEPHOS</Text>}>
+          <EngravedText size={26}>HePhos</EngravedText>
+        </ErrorBoundary>
+      </View>
+
       <Pressable
         style={s.menuBtn}
         onPress={() => setNavOpen(true)}
@@ -189,16 +206,64 @@ export function AppShell({ onSignOut }: Props) {
         <View style={s.burgerLine} />
       </Pressable>
 
-      <View style={s.headerCenter}>
-        <ErrorBoundary fallback={<Text style={s.wordmarkSmall}>HEPHOS</Text>}>
-          <EngravedText size={13}>HePhos</EngravedText>
-        </ErrorBoundary>
-      </View>
+      <View style={s.headerSpacer} />
 
-      <View style={s.surfaceTag}>
-        <Text style={s.surfaceTagText} numberOfLines={1}>{currentLabel}</Text>
-      </View>
+      {/* Surface control — the active surface IS the control, per the web's pattern
+          of labelling the switcher with the current surface. */}
+      {isMulti ? (
+        <GunmetalButton
+          label={`${currentLabel} ▾`}
+          active={surfaceMenuOpen}
+          onPress={() => setSurfaceMenuOpen(true)}
+          style={s.surfaceBtn}
+        />
+      ) : (
+        <View style={s.surfaceTag}>
+          <Text style={s.surfaceTagText} numberOfLines={1}>{currentLabel}</Text>
+        </View>
+      )}
     </View>
+  );
+
+  // Compact surface dropdown, anchored under the control.
+  const surfaceMenu = (
+    <Modal
+      visible={surfaceMenuOpen}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setSurfaceMenuOpen(false)}
+    >
+      <Pressable style={s.menuOverlay} onPress={() => setSurfaceMenuOpen(false)}>
+        <Pressable style={s.menuAnchor} onPress={() => {}}>
+          <ErrorBoundary fallback={<View style={s.menuFallback} />}>
+            <ForgedSurface style={s.menuPanel} radius={12}>
+              <View style={s.menuInner}>
+                <Text style={s.menuLabel}>Switch surface</Text>
+                <GoldSeam opacity={0.5} style={s.menuSeam} />
+                {id.surfaces.map((surf) => {
+                  const active = surf === currentSurface;
+                  return (
+                    <Pressable
+                      key={surf}
+                      onPress={() => handleSwitch(surf)}
+                      style={s.menuRow}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <View style={[s.menuBar, active && s.menuBarOn]} />
+                      <Text style={[s.menuRowText, active && s.menuRowTextActive]}>
+                        {SURFACE_LABEL[surf] ?? surf}
+                      </Text>
+                      {active ? <View style={s.menuDot} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ForgedSurface>
+          </ErrorBoundary>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 
   return (
@@ -218,6 +283,8 @@ export function AppShell({ onSignOut }: Props) {
       <View style={s.surfaceArea}>
         <SurfaceContent surface={currentSurface} />
       </View>
+
+      {surfaceMenu}
 
       <NavPanel
         visible={navOpen}
@@ -282,17 +349,26 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    // Trimmed from 12: EngravedText reserves 14px of glow padding top and bottom,
+    // so the 26px wordmark already carries its own vertical space. Without this the
+    // bar grew by ~18px when the wordmark doubled.
+    paddingVertical: 4,
+    minHeight: 62,
   },
-  headerCenter: { flex: 1, alignItems: 'center' },
-  wordmarkSmall: {
+  // Absolutely centred so unequal control widths can't push it off-centre.
+  wordmarkLayer: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wordmarkFallback: {
     fontFamily: fontFamily.engrave,
-    fontSize: 13,
-    letterSpacing: 2,
+    fontSize: 26,
+    letterSpacing: 3,
     color: gold.base,
   },
 
-  menuBtn: { width: 44, paddingVertical: 6, gap: 4 },
+  menuBtn: { width: 44, paddingVertical: 10, gap: 4 },
   burgerLine: {
     width: 18,
     height: 1.5,
@@ -300,10 +376,10 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(201,160,99,0.85)',
   },
 
-  surfaceTag: {
-    width: 76,
-    alignItems: 'flex-end',
-  },
+  headerSpacer: { flex: 1 },
+
+  surfaceBtn: { paddingHorizontal: 12, paddingVertical: 7 },
+  surfaceTag: { alignItems: 'flex-end' },
   surfaceTagText: {
     fontFamily: fontFamily.bodyMedium,
     fontSize: 10,
@@ -311,6 +387,52 @@ const s = StyleSheet.create({
     textTransform: 'uppercase',
     color: 'rgba(232,236,242,0.6)',
   },
+
+  // Surface dropdown
+  menuOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  menuAnchor: { position: 'absolute', top: 96, right: 12, width: 210 },
+  menuPanel: { width: '100%' },
+  menuFallback: {
+    width: '100%',
+    minHeight: 120,
+    backgroundColor: '#0e0e13',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(201,160,99,0.38)',
+  },
+  menuInner: { padding: 12 },
+  menuLabel: {
+    fontFamily: fontFamily.bodyMedium,
+    fontSize: 9,
+    letterSpacing: 2,
+    textTransform: 'uppercase',
+    color: 'rgba(201,160,99,0.75)',
+    paddingHorizontal: 4,
+  },
+  menuSeam: { marginTop: 8, marginBottom: 4 },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+  },
+  menuBar: {
+    width: 2,
+    height: 16,
+    borderRadius: 1,
+    marginRight: 10,
+    backgroundColor: 'transparent',
+  },
+  menuBarOn: { backgroundColor: electric.glowSolid },
+  menuRowText: {
+    flex: 1,
+    fontFamily: fontFamily.bodyMedium,
+    fontSize: 12,
+    letterSpacing: 0.8,
+    color: 'rgba(232,236,242,0.82)',
+  },
+  menuRowTextActive: { color: gold.bright },
+  menuDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: gold.base },
 
   surfaceArea: { flex: 1 },
 });
