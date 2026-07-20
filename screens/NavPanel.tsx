@@ -19,7 +19,7 @@
 // Replaces the bottom-sheet modal AppShell used to open — identity, surface switch
 // and sign-out all live here now.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -89,11 +89,30 @@ export function NavPanel({
   const reduced = useReducedMotion();
   const slide = useRef(new Animated.Value(0)).current;
 
+  // Keep the Modal mounted through the CLOSE animation.
+  //
+  // Bug this fixes: the Modal was driven straight off `visible`, so on close it
+  // unmounted instantly and cut the outgoing animation dead — leaving `slide`
+  // stranded near 1. The next open then animated from ~1 to 1, i.e. no travel, so
+  // the panel appeared already in place. First open looked right; every one after
+  // was "too fast". Now the panel stays mounted until the close finishes, and each
+  // open explicitly resets to 0 first so it always travels the full width.
+  const [mounted, setMounted] = useState(visible);
+
   useEffect(() => {
-    if (reduced) {
-      slide.setValue(visible ? 1 : 0);
+    if (visible) {
+      setMounted(true);
+      slide.setValue(0);
+      if (reduced) {
+        slide.setValue(1);
+        return;
+      }
+    } else if (reduced) {
+      slide.setValue(0);
+      setMounted(false);
       return;
     }
+
     Animated.timing(slide, {
       toValue: visible ? 1 : 0,
       // Was --bs-dur-slide (420ms) with --bs-ease-slide. Two problems, and the web
@@ -105,7 +124,10 @@ export function NavPanel({
       duration: motion.sectionSlideDurationMs,
       easing: Easing.bezier(0.33, 1, 0.68, 1),
       useNativeDriver: true,
-    }).start();
+    }).start(({ finished }) => {
+      // Only unmount once the outgoing animation actually completed.
+      if (finished && !visible) setMounted(false);
+    });
   }, [visible, reduced, slide]);
 
   const translateX = slide.interpolate({
@@ -117,7 +139,7 @@ export function NavPanel({
   const isMulti = surfaces.length > 1;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose}>
       <View style={s.root}>
         <Animated.View style={[s.overlay, { opacity: overlayOpacity }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />

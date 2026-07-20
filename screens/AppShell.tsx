@@ -180,8 +180,6 @@ export function AppShell({ onSignOut }: Props) {
   // ── Active surface ───────────────────────────────────────────────────────
   const currentLabel = SURFACE_LABEL[currentSurface] ?? currentSurface;
 
-  const isMulti = id.surfaces.length > 1;
-
   // The bar's contents, shared by the Skia chrome and its plain-RN fallback.
   //
   // The wordmark is absolutely centred rather than laid out between the burger and
@@ -209,19 +207,15 @@ export function AppShell({ onSignOut }: Props) {
       <View style={s.headerSpacer} />
 
       {/* Surface control — the active surface IS the control, per the web's pattern
-          of labelling the switcher with the current surface. */}
-      {isMulti ? (
-        <GunmetalButton
-          label={`${currentLabel} ▾`}
-          active={surfaceMenuOpen}
-          onPress={() => setSurfaceMenuOpen(true)}
-          style={s.surfaceBtn}
-        />
-      ) : (
-        <View style={s.surfaceTag}>
-          <Text style={s.surfaceTagText} numberOfLines={1}>{currentLabel}</Text>
-        </View>
-      )}
+          of labelling the switcher with the current surface.
+          Always rendered, even for a single-surface account: previously this fell
+          back to dead text, which looked identical to the pre-slice bar. */}
+      <GunmetalButton
+        label={`${currentLabel} ▾`}
+        active={surfaceMenuOpen}
+        onPress={() => setSurfaceMenuOpen(true)}
+        style={s.surfaceBtn}
+      />
     </View>
   );
 
@@ -238,7 +232,9 @@ export function AppShell({ onSignOut }: Props) {
           <ErrorBoundary fallback={<View style={s.menuFallback} />}>
             <ForgedSurface style={s.menuPanel} radius={12}>
               <View style={s.menuInner}>
-                <Text style={s.menuLabel}>Switch surface</Text>
+                <Text style={s.menuLabel}>
+                  {id.surfaces.length > 1 ? 'Switch surface' : 'Surface'}
+                </Text>
                 <GoldSeam opacity={0.5} style={s.menuSeam} />
                 {id.surfaces.map((surf) => {
                   const active = surf === currentSurface;
@@ -258,6 +254,11 @@ export function AppShell({ onSignOut }: Props) {
                     </Pressable>
                   );
                 })}
+                {id.surfaces.length === 1 ? (
+                  <Text style={s.menuOnlyNote}>
+                    This is the only surface mapped to your account.
+                  </Text>
+                ) : null}
               </View>
             </ForgedSurface>
           </ErrorBoundary>
@@ -433,6 +434,14 @@ const s = StyleSheet.create({
   },
   menuRowTextActive: { color: gold.bright },
   menuDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: gold.base },
+  menuOnlyNote: {
+    fontFamily: fontFamily.body,
+    fontSize: 10,
+    lineHeight: 14,
+    color: '#5f5f5f',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+  },
 
   surfaceArea: { flex: 1 },
 });

@@ -6,9 +6,25 @@
 // capture/writes pause honestly). Clock-in/out derive the employee from the Arbor
 // token server-side; the active lookup needs the employee id from the packet.
 
+// ── PRESENTATION NOTE (Slice 2) ──────────────────────────────────────────────
+// This file's STYLES were updated to the material language; no logic, lifecycle
+// or capture behaviour was touched. The card is now a concrete working container
+// with a gold rim, matching the assignment and feed bands around it.
+//
+// The tracking banners are DELIBERATELY unchanged — they keep their dark blocks
+// and saturated green/amber/red. Those states (TRACKING / TRACKING LIMITED /
+// TRACKING UNAVAILABLE) are safety-critical and were designed to be unmistakable;
+// re-toning them for a light background risks making "limited" read as "fine".
+// Dark blocks on light concrete read as an inset instrument strip, which is both
+// legible and on-language.
+// ─────────────────────────────────────────────────────────────────────────────
+
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
+import { ConcreteCard } from '../lib/theme/primitives/ConcreteCard';
+import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
+import { concrete, fontFamily, gold } from '../lib/theme/tokens';
 import { deviceTimeZone } from '../lib/deviceTz';
 import { type StartMode } from '../lib/backgroundLocation';
 import * as captureController from '../lib/captureController';
@@ -188,7 +204,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   const isIn = state === 'clocked_in';
 
   return (
-    <View style={[s.card, isIn && s.cardLive]}>
+    <ConcreteCard style={s.card} rimCurrent={isIn}>
       {/* ── E-4 / AC-1: tracking state is HONEST — a green banner never covers a fallback path ── */}
       {isIn ? (
         captureMode === 'background' ? (
@@ -240,7 +256,7 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
       {jobLabel ? <Text style={s.jobLabel} numberOfLines={1}>{jobLabel}</Text> : null}
 
       {state === 'loading' ? (
-        <ActivityIndicator color="#c9a063" style={{ marginVertical: 18 }} />
+        <ActivityIndicator color={gold.deep} style={{ marginVertical: 18 }} />
       ) : state === 'offline' ? (
         <Text style={s.offlineNote}>Reconnect to clock in or out.</Text>
       ) : state === 'error' ? (
@@ -258,68 +274,76 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
         </>
       ) : (
         <>
-          <Pressable
-            style={[s.btn, s.btnIn, busy && s.btnDisabled]}
+          <GunmetalButton
+            label={
+              busy ? 'CLOCKING IN…'
+              : projectId ? 'CLOCK IN ON JOB'
+              : 'CLOCK IN'
+            }
             onPress={() => handleClockIn(false)}
             disabled={busy}
-          >
-            {busy ? (
-              <ActivityIndicator color="#0a0a0a" />
-            ) : (
-              <Text style={s.btnInText}>{projectId ? 'CLOCK IN ON JOB' : 'CLOCK IN'}</Text>
-            )}
-          </Pressable>
+            style={s.btnIn}
+          />
           {/* Travel override — only when a scheduled job WOULD auto-attribute. */}
           {projectId ? (
-            <Pressable
-              style={[s.travelBtn, busy && s.btnDisabled]}
+            <GunmetalButton
+              label="CLOCK IN AS TRAVEL — NO JOB"
               onPress={() => handleClockIn(true)}
               disabled={busy}
-            >
-              <Text style={s.travelBtnText}>CLOCK IN AS TRAVEL — NO JOB</Text>
-            </Pressable>
+              style={s.travelBtn}
+            />
           ) : null}
         </>
       )}
 
       {actionError ? <Text style={s.actionErr}>{actionError}</Text> : null}
-    </View>
+    </ConcreteCard>
   );
 }
 
 const s = StyleSheet.create({
-  card: {
-    backgroundColor: '#0e0e0e',
-    borderWidth: 1,
-    borderColor: '#1c1c1c',
-    borderRadius: 16,
-    padding: 20,
-  },
-  cardLive: { borderColor: '#2a2410', backgroundColor: '#100d06' },
+  // Concrete working container. Radius/padding come from ConcreteCard's tokens.
+  card: { marginBottom: 4 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
   },
   status: {
+    fontFamily: fontFamily.bodyBold,
     fontSize: 11,
-    fontWeight: '700',
-    color: '#3a3a3a',
+    color: concrete.text,
+    opacity: 0.45,
     letterSpacing: 2,
     textTransform: 'uppercase',
   },
-  statusLive: { color: '#c9a063' },
-  since: { fontSize: 12, color: '#666' },
-  jobLabel: { fontSize: 13, color: '#8a8a8a', marginTop: 6 },
+  // Live state uses the deep gold — the bright golds wash out on light concrete.
+  statusLive: { color: gold.deep, opacity: 1 },
+  since: { fontFamily: fontFamily.body, fontSize: 12, color: concrete.text, opacity: 0.55 },
+  jobLabel: {
+    fontFamily: fontFamily.body,
+    fontSize: 13,
+    color: concrete.text,
+    opacity: 0.7,
+    marginTop: 6,
+  },
   elapsed: {
+    fontFamily: fontFamily.body,
     fontSize: 46,
     fontWeight: '200',
-    color: '#e8e8e8',
+    color: concrete.text,
     letterSpacing: -1,
     marginTop: 10,
     marginBottom: 4,
   },
-  offlineNote: { fontSize: 13, color: '#555', marginTop: 12, marginBottom: 4 },
+  offlineNote: {
+    fontFamily: fontFamily.body,
+    fontSize: 13,
+    color: concrete.text,
+    opacity: 0.6,
+    marginTop: 12,
+    marginBottom: 4,
+  },
   btn: {
     height: 60,
     borderRadius: 14,
@@ -327,23 +351,21 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 14,
   },
-  btnIn: { backgroundColor: '#c9a063' },
+  // Primary punch — gunmetal, full width, CTA height.
+  btnIn: { height: 60, marginTop: 14, alignSelf: 'stretch' },
+  // Clock-out keeps its danger affordance rather than becoming another gunmetal
+  // button: stopping the clock must never be a same-looking tap as starting it.
   btnOut: { backgroundColor: '#140808', borderWidth: 1, borderColor: '#3d1a1a' },
   btnDisabled: { opacity: 0.45 },
-  travelBtn: {
-    height: 46,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#2b2b2b',
-    backgroundColor: '#0b0b0b',
-  },
-  travelBtnText: { fontSize: 13, fontWeight: '700', color: '#9a9a9a', letterSpacing: 1 },
-  btnInText: { fontSize: 15, fontWeight: '800', color: '#0a0a0a', letterSpacing: 2.5 },
+  travelBtn: { height: 46, marginTop: 10, alignSelf: 'stretch' },
   btnOutText: { fontSize: 15, fontWeight: '800', color: '#e05555', letterSpacing: 2.5 },
-  actionErr: { color: '#e05555', fontSize: 12, textAlign: 'center', marginTop: 12 },
+  actionErr: {
+    fontFamily: fontFamily.bodyMedium,
+    color: '#a11b1b',
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 12,
+  },
   trackBanner: {
     flexDirection: 'row',
     alignItems: 'center',
