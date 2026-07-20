@@ -467,8 +467,8 @@ const s = StyleSheet.create({
   },
 
   // Day/Week toggle — gunmetal, "things you touch"
-  toggle: { flexDirection: 'row', gap: 6 },
-  toggleBtn: { paddingHorizontal: 12, paddingVertical: 6 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  toggleBtn: { paddingHorizontal: 12, paddingVertical: 6, alignSelf: 'center' },
 
   // Assignment cards — concrete working containers
   cardRow: { gap: 12, paddingRight: 6, paddingVertical: 2 },

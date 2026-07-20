@@ -141,7 +141,15 @@ const styles = StyleSheet.create({
   root: {
     paddingHorizontal: 16,
     paddingVertical: 10,
+    // Sizes to content by default. Callers that want it to fill (a full-width CTA)
+    // override with alignSelf: 'stretch'; callers inside a centred row override with
+    // alignSelf: 'center' — without that this wins over the parent's alignItems and
+    // the button pins to the top of the row.
     alignSelf: 'flex-start',
+    // Centres the label when an explicit height is set (e.g. the 60pt punch CTA).
+    // Without these the label sits hard against the top padding and reads high.
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
   },
   labelWrap: {

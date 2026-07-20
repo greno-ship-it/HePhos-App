@@ -379,7 +379,9 @@ const s = StyleSheet.create({
 
   headerSpacer: { flex: 1 },
 
-  surfaceBtn: { paddingHorizontal: 12, paddingVertical: 7 },
+  // alignSelf 'center' is required: GunmetalButton defaults to 'flex-start', which
+  // overrides the header row's alignItems and pins the control to the top of the bar.
+  surfaceBtn: { paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'center' },
   surfaceTag: { alignItems: 'flex-end' },
   surfaceTagText: {
     fontFamily: fontFamily.bodyMedium,
