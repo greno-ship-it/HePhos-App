@@ -8,7 +8,7 @@
 // Cached data is readable forever — an offline first-run with no cache is the only
 // truly empty state.
 
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -25,7 +25,6 @@ import { packetStorage } from '../lib/packetCache';
 import { fetchFeed } from '../lib/comms';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { CaptureScreen } from './CaptureScreen';
-import { DesignSystemPreview } from './DesignSystemPreview';
 import { FeedScreen } from './FeedScreen';
 import { IncidentScreen } from './IncidentScreen';
 import { MyJobScreen } from './MyJobScreen';
@@ -34,14 +33,18 @@ import { PunchCard } from './PunchCard';
 import { QuickRequestModal } from './QuickRequestModal';
 import { TaskTraceScreen } from './TaskTraceScreen';
 
-// DIAGNOSTIC (reverted from React.lazy): the error boundary never fired, which rules
-// out a render-time JS throw — the failure is either the lazy import() rejecting at
-// module-eval or Skia hard-crashing in native, and BOTH bypass error boundaries.
-// Going back to a static import removes the first possibility outright.
+// Lazy so the design-system preview — and the Skia dependency it pulls in — stays
+// OFF the boot path. Login, punch and capture must not carry a Skia dependency; a
+// Skia problem can then only affect the preview screen itself.
 //
-// Trade-off, deliberately accepted for this build: a static import puts Skia's JS
-// module evaluation back on the path to HomeScreen, so a Skia init failure now
-// surfaces right after login rather than only on the preview screen.
+// The earlier suspicion that a rejecting import() was the crash is now ruled out:
+// the real cause was react-native-reanimated missing (Skia 2.x requires it at
+// runtime despite declaring it optional). So the lazy boundary is safe to restore,
+// and it is paired with an ErrorBoundary below — Suspense catches a PENDING chunk,
+// never a REJECTED one.
+const DesignSystemPreview = lazy(() =>
+  import('./DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview })),
+);
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error';
 type Range = 'day' | 'week';
@@ -194,7 +197,15 @@ export function HomeScreen() {
   if (designOpen) {
     return (
       <ErrorBoundary onBack={() => setDesignOpen(false)}>
-        <DesignSystemPreview onBack={() => setDesignOpen(false)} />
+        <Suspense
+          fallback={
+            <View style={s.centered}>
+              <ActivityIndicator color="#c9a063" />
+            </View>
+          }
+        >
+          <DesignSystemPreview onBack={() => setDesignOpen(false)} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
