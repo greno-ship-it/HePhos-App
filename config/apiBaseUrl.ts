@@ -6,7 +6,7 @@
 // Tailnet (off-LAN Tailscale) default — used whenever no configured value is
 // present. Flip the CONFIGURED value (app.json extra / EAS env), never this
 // fallback, so the app always has a working default even if config is missing.
-export const DEFAULT_API_BASE_URL = 'http://100.68.6.37:8080';
+export const DEFAULT_API_BASE_URL = 'https://api.hephos.pro';
 
 // Given the resolved expo `extra` (Constants.expoConfig?.extra), return the
 // configured apiBaseUrl when it is a non-blank string, else the tailnet default.

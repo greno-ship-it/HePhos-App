@@ -25,7 +25,7 @@ const { resolveApiBaseUrl, DEFAULT_API_BASE_URL } = await import(
   pathToFileURL(builtPath).href
 );
 
-const TAILNET = 'http://100.68.6.37:8080';
+const DEFAULT_URL = 'https://api.hephos.pro';
 let n = 0;
 function check(label, got, want) {
   assert.equal(got, want, `${label}: expected ${want}, got ${got}`);
@@ -33,20 +33,23 @@ function check(label, got, want) {
   console.log(`  ok ${n} — ${label}`);
 }
 
-// The default IS the tailnet URL (guards the constant itself).
-check('DEFAULT_API_BASE_URL is the tailnet URL', DEFAULT_API_BASE_URL, TAILNET);
+// The default IS the public https URL (guards the constant itself).
+check('DEFAULT_API_BASE_URL is the public https default', DEFAULT_API_BASE_URL, DEFAULT_URL);
 
 // extra ABSENT -> default (proves fallback with the extra absent)
-check('undefined extra -> default', resolveApiBaseUrl(undefined), TAILNET);
-check('null extra -> default', resolveApiBaseUrl(null), TAILNET);
-check('empty extra {} -> default', resolveApiBaseUrl({}), TAILNET);
-check('extra without apiBaseUrl -> default', resolveApiBaseUrl({ eas: { projectId: 'x' } }), TAILNET);
+check('undefined extra -> default', resolveApiBaseUrl(undefined), DEFAULT_URL);
+check('null extra -> default', resolveApiBaseUrl(null), DEFAULT_URL);
+check('empty extra {} -> default', resolveApiBaseUrl({}), DEFAULT_URL);
+check('extra without apiBaseUrl -> default', resolveApiBaseUrl({ eas: { projectId: 'x' } }), DEFAULT_URL);
 
-// extra PRESENT -> configured value (proves the swap path)
+// extra PRESENT -> configured value (proves the swap path). Uses an arbitrary
+// non-default http URL to prove the resolver returns whatever it is given,
+// unchanged — scheme enforcement lives in app.config's production guard, not here.
+const ARBITRARY = 'http://example.test:9000';
 check(
-  'extra.apiBaseUrl present (tailnet) -> that value',
-  resolveApiBaseUrl({ apiBaseUrl: TAILNET }),
-  TAILNET,
+  'extra.apiBaseUrl present (arbitrary) -> that value',
+  resolveApiBaseUrl({ apiBaseUrl: ARBITRARY }),
+  ARBITRARY,
 );
 check(
   'extra.apiBaseUrl present (public) -> that value',
@@ -60,8 +63,8 @@ check(
 );
 
 // extra present but unusable -> default (fail-safe)
-check('blank string -> default', resolveApiBaseUrl({ apiBaseUrl: '' }), TAILNET);
-check('whitespace string -> default', resolveApiBaseUrl({ apiBaseUrl: '   ' }), TAILNET);
-check('non-string -> default', resolveApiBaseUrl({ apiBaseUrl: 123 }), TAILNET);
+check('blank string -> default', resolveApiBaseUrl({ apiBaseUrl: '' }), DEFAULT_URL);
+check('whitespace string -> default', resolveApiBaseUrl({ apiBaseUrl: '   ' }), DEFAULT_URL);
+check('non-string -> default', resolveApiBaseUrl({ apiBaseUrl: 123 }), DEFAULT_URL);
 
 console.log(`\nPASS — ${n}/${n} api base URL resolution checks`);

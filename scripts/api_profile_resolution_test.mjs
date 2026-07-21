@@ -12,7 +12,7 @@
 //       --target es2020 --module es2020 --moduleResolution node --strict --skipLibCheck
 //   node scripts/api_profile_resolution_test.mjs <scratch>/app.config.js <scratch>/config/apiBaseUrl.js
 //
-// Asserts: development/preview -> tailnet ; production -> public https ; and that
+// Asserts: all profiles (development/preview/production) -> public https ; and that
 // the production guard THROWS if a production build would resolve to non-https.
 
 import { pathToFileURL } from 'node:url';
@@ -34,13 +34,14 @@ const eas = JSON.parse(readFileSync(easPath, 'utf8'));
 const { default: makeConfig } = await import(pathToFileURL(appConfigPath).href);
 const { resolveApiBaseUrl } = await import(pathToFileURL(apiBasePath).href);
 
-const TAILNET = 'http://100.68.6.37:8080';
+const HTTP_URL = 'http://example.test:8080'; // a non-https URL the prod guard must reject
 const PUBLIC = 'https://api.hephos.pro';
 
 // What each profile MUST resolve to (the contract this gate locks in).
+// All three profiles now target the public https tunnel.
 const EXPECTED = {
-  development: TAILNET,
-  preview: TAILNET,
+  development: PUBLIC,
+  preview: PUBLIC,
   production: PUBLIC,
 };
 
@@ -52,7 +53,7 @@ function ok(label) {
 
 // Simulate what EAS does at build time: inject the profile's env + name, then
 // evaluate app.config.ts exactly as Expo would (app.json is the `config` arg;
-// its extra.apiBaseUrl default is the tailnet URL).
+// its extra.apiBaseUrl default is the public https URL).
 function resolveForProfile(profileName) {
   const prev = { url: process.env.APP_API_BASE_URL, prof: process.env.EAS_BUILD_PROFILE };
   const env = eas.build[profileName].env ?? {};
@@ -61,7 +62,7 @@ function resolveForProfile(profileName) {
   process.env.EAS_BUILD_PROFILE = profileName;
   try {
     const cfg = makeConfig({
-      config: { name: 'hephos-app', slug: 'hephos-app', extra: { apiBaseUrl: TAILNET } },
+      config: { name: 'hephos-app', slug: 'hephos-app', extra: { apiBaseUrl: PUBLIC } },
     });
     const extraUrl = cfg.extra.apiBaseUrl;
     // The runtime constant is resolveApiBaseUrl(extra) — assert the whole chain.
@@ -83,21 +84,21 @@ for (const profile of Object.keys(EXPECTED)) {
 }
 
 // eas.json itself must carry the intended per-profile URLs (guards a bad edit).
-assert.equal(eas.build.development.env.APP_API_BASE_URL, TAILNET);
-ok('eas.json development env = tailnet');
-assert.equal(eas.build.preview.env.APP_API_BASE_URL, TAILNET);
-ok('eas.json preview env = tailnet');
+assert.equal(eas.build.development.env.APP_API_BASE_URL, PUBLIC);
+ok('eas.json development env = public https');
+assert.equal(eas.build.preview.env.APP_API_BASE_URL, PUBLIC);
+ok('eas.json preview env = public https');
 assert.equal(eas.build.production.env.APP_API_BASE_URL, PUBLIC);
 ok('eas.json production env = public https');
 
-// Production guard: a production build that would resolve to the tailnet (http)
+// Production guard: a production build that would resolve to a non-https URL
 // MUST throw rather than ship an unreachable app.
 const prevUrl = process.env.APP_API_BASE_URL;
 const prevProf = process.env.EAS_BUILD_PROFILE;
 process.env.EAS_BUILD_PROFILE = 'production';
-process.env.APP_API_BASE_URL = TAILNET; // wrong for prod (http)
+process.env.APP_API_BASE_URL = HTTP_URL; // wrong for prod (http)
 assert.throws(
-  () => makeConfig({ config: { name: 'x', slug: 'y', extra: { apiBaseUrl: TAILNET } } }),
+  () => makeConfig({ config: { name: 'x', slug: 'y', extra: { apiBaseUrl: HTTP_URL } } }),
   /production build requires a public https/i,
   'production guard should throw on a non-https URL',
 );
