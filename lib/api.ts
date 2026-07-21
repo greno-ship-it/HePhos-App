@@ -8,6 +8,7 @@ import {
   loadArborAccessToken,
   loadArborRefreshToken,
   saveArborTokens,
+  TokenUnavailableError,
 } from './token';
 
 export class AuthError extends Error {
@@ -114,7 +115,11 @@ export async function authedFetch(
   let refreshedToken: string;
   try {
     refreshedToken = await attemptRefresh();
-  } catch {
+  } catch (e) {
+    // ★ A locked keychain is NOT an expired session. Let TokenUnavailableError through
+    // untouched so the caller (the observation queue) defers and retries, instead of
+    // mislabelling it "session expired" and burning the batch.
+    if (e instanceof TokenUnavailableError) throw e;
     // attemptRefresh already cleared tokens on non-network failures
     throw new AuthError('Session expired — please sign in again');
   }

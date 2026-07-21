@@ -9,9 +9,8 @@
 // ★ The clock-gate is NOT policy: no value here can enable capture off-clock.
 // This module only governs HOW we capture (sensing + cadence), never WHETHER.
 
-import * as SecureStore from 'expo-secure-store';
-
 import { authedFetch } from './api';
+import { readSecure, writeSecure } from './secureStoreAccess';
 
 export type SensingMode = 'strict' | 'region_monitoring';
 export type AccuracyMode = 'high' | 'balanced' | 'low';
@@ -36,7 +35,8 @@ export const CONSERVATIVE_POLICY: CapturePolicy = {
   automation_level: 'manual_only',
 };
 
-const CACHE_KEY = 'tracking_policy_cache_v1';
+// Exported so lib/secureStoreMigration.ts re-writes exactly this key (no literal drift).
+export const CACHE_KEY = 'tracking_policy_cache_v1';
 
 /** Coerce any raw object (server response OR cached blob — both flat) into a valid,
  *  conservative-by-default CapturePolicy. Unknown/absent fields fall to the safe side. */
@@ -63,14 +63,32 @@ function coerce(raw: unknown): CapturePolicy {
   };
 }
 
+// ★ Last-known-good policy for THIS PROCESS ONLY (never persisted, cleared on relaunch).
+// Purpose: a re-arm on a locked phone used to fall all the way back to CONSERVATIVE_POLICY
+// purely because the keychain read threw — which flipped mayRunBackground() to false and
+// silently downgraded capture to the foreground-only path that iOS suspends on lock. That
+// was a read failure masquerading as a policy decision.
+//
+// ★ THIS DOES NOT ESCALATE. It can only ever hold a policy the SERVER actually granted this
+// session. It is never written to disk, so a cold start still begins at the conservative
+// floor, and a genuinely ABSENT cache still yields CONSERVATIVE_POLICY.
+let lastKnownGood: CapturePolicy | null = null;
+
 /** Read the cached policy, or the conservative default if none/corrupt. Never throws. */
 export async function getCachedPolicy(): Promise<CapturePolicy> {
+  const r = await readSecure(CACHE_KEY);
+  if (r.status === 'unavailable') {
+    // Could not read the cache at all — inconclusive, NOT "no policy". Prefer this process's
+    // last server-granted policy; fall to the conservative floor only if we never had one.
+    return lastKnownGood ?? CONSERVATIVE_POLICY;
+  }
+  if (!r.value) return CONSERVATIVE_POLICY; // genuinely absent ⇒ conservative floor
   try {
-    const raw = await SecureStore.getItemAsync(CACHE_KEY);
-    if (!raw) return CONSERVATIVE_POLICY;
-    return coerce(JSON.parse(raw));
+    const policy = coerce(JSON.parse(r.value));
+    lastKnownGood = policy;
+    return policy;
   } catch {
-    return CONSERVATIVE_POLICY;
+    return CONSERVATIVE_POLICY; // corrupt blob ⇒ conservative floor
   }
 }
 
@@ -81,8 +99,9 @@ export async function refreshPolicy(): Promise<CapturePolicy> {
     const res = await authedFetch('/presence/policy');
     if (!res.ok) throw new Error(`policy ${res.status}`);
     const policy = coerce(await res.json());
+    lastKnownGood = policy;
     try {
-      await SecureStore.setItemAsync(CACHE_KEY, JSON.stringify(policy));
+      await writeSecure(CACHE_KEY, JSON.stringify(policy));
     } catch {
       /* cache write best-effort */
     }

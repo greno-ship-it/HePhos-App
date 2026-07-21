@@ -3,7 +3,12 @@
 // observation queue is just a second table. Keeps lib/observationQueue.ts native-free.
 
 import * as SQLite from 'expo-sqlite';
-import type { ObservationItem, ObservationStatus, ObservationStorage } from './observationQueue';
+import type {
+  FailureKind,
+  ObservationItem,
+  ObservationStatus,
+  ObservationStorage,
+} from './observationQueue';
 
 const DB_NAME = 'hephos_pro.db';
 
@@ -15,17 +20,28 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
       const db = await SQLite.openDatabaseAsync(DB_NAME);
       await db.execAsync(
         `CREATE TABLE IF NOT EXISTS observation_queue (
-           client_key  TEXT PRIMARY KEY NOT NULL,
-           captured_at TEXT NOT NULL,
-           lat         REAL NOT NULL,
-           lng         REAL NOT NULL,
-           accuracy_m  REAL,
-           payload     TEXT NOT NULL DEFAULT '{}',
-           status      TEXT NOT NULL,
-           attempts    INTEGER NOT NULL DEFAULT 0,
-           last_error  TEXT
+           client_key   TEXT PRIMARY KEY NOT NULL,
+           captured_at  TEXT NOT NULL,
+           lat          REAL NOT NULL,
+           lng          REAL NOT NULL,
+           accuracy_m   REAL,
+           payload      TEXT NOT NULL DEFAULT '{}',
+           status       TEXT NOT NULL,
+           attempts     INTEGER NOT NULL DEFAULT 0,
+           last_error   TEXT,
+           failure_kind TEXT
          );`,
       );
+      // ★ Idempotent column add for devices created before failure_kind existed. CREATE TABLE
+      // IF NOT EXISTS does NOT add columns to an existing table, so an installed app would keep
+      // the old 9-column shape and every failure_kind write would fail. Guarded on table_info so
+      // this is a no-op on both fresh installs and already-migrated devices.
+      const cols = await db.getAllAsync<{ name: string }>(
+        `PRAGMA table_info(observation_queue);`,
+      );
+      if (!cols.some((c) => c.name === 'failure_kind')) {
+        await db.execAsync(`ALTER TABLE observation_queue ADD COLUMN failure_kind TEXT;`);
+      }
       return db;
     })();
   }
@@ -42,6 +58,7 @@ interface Row {
   status: string;
   attempts: number;
   last_error: string | null;
+  failure_kind: string | null;
 }
 
 function fromRow(r: Row): ObservationItem {
@@ -61,6 +78,7 @@ function fromRow(r: Row): ObservationItem {
     status: r.status as ObservationStatus,
     attempts: r.attempts,
     last_error: r.last_error ?? undefined,
+    failure_kind: (r.failure_kind as FailureKind | null) ?? undefined,
   };
 }
 
@@ -84,8 +102,8 @@ export const observationStore: ObservationStorage = {
     const db = await getDb();
     await db.runAsync(
       `INSERT INTO observation_queue
-         (client_key, captured_at, lat, lng, accuracy_m, payload, status, attempts, last_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (client_key, captured_at, lat, lng, accuracy_m, payload, status, attempts, last_error, failure_kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(client_key) DO UPDATE SET
          captured_at = excluded.captured_at,
          lat = excluded.lat,
@@ -94,7 +112,8 @@ export const observationStore: ObservationStorage = {
          payload = excluded.payload,
          status = excluded.status,
          attempts = excluded.attempts,
-         last_error = excluded.last_error`,
+         last_error = excluded.last_error,
+         failure_kind = excluded.failure_kind`,
       item.client_key,
       item.captured_at,
       item.lat,
@@ -104,6 +123,7 @@ export const observationStore: ObservationStorage = {
       item.status,
       item.attempts,
       item.last_error ?? null,
+      item.failure_kind ?? null,
     );
   },
 };

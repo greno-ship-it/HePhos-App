@@ -22,8 +22,9 @@
 // the next time the app foregrounds. No observation is ever lost.
 
 import * as Location from 'expo-location';
-import * as SecureStore from 'expo-secure-store';
 import * as TaskManager from 'expo-task-manager';
+
+import { deleteSecure, readSecure, writeSecure } from './secureStoreAccess';
 
 import {
   captureObservation,
@@ -37,33 +38,56 @@ import { refreshPolicy, type AccuracyMode, type CapturePolicy } from './policy';
 import { traceBranch, traceFire, traceKeychainOk, traceKeychainThrew } from './taskTrace';
 
 export const BG_TASK = 'hephos-background-location';
-const CLOCK_FLAG_KEY = 'clocked_in_flag_v1';
+// Exported so lib/secureStoreMigration.ts re-writes exactly this key (no literal drift).
+export const CLOCK_FLAG_KEY = 'clocked_in_flag_v1';
 
 export type StartMode = 'background' | 'foreground-fallback' | 'off';
 
 // ── persisted clock flag (the belt for the separate-context clock-gate) ──────────
+// ★ Written under AFTER_FIRST_UNLOCK (secureStoreAccess.SECURE_OPTS) so the background task
+// can still READ it on a locked phone. Existing WHEN_UNLOCKED items are re-written by
+// lib/secureStoreMigration.ts — iOS fixes accessibility at write time, so the migration is
+// what actually makes an already-installed app benefit from this.
 async function setClockedInFlag(on: boolean): Promise<void> {
   try {
-    if (on) await SecureStore.setItemAsync(CLOCK_FLAG_KEY, '1');
-    else await SecureStore.deleteItemAsync(CLOCK_FLAG_KEY);
+    if (on) await writeSecure(CLOCK_FLAG_KEY, '1');
+    else await deleteSecure(CLOCK_FLAG_KEY);
   } catch {
     /* best-effort; the explicit stop + the server gate still hold the line */
   }
 }
-// ★ BEHAVIOR-IDENTICAL to build 8's isClockedInFlag() — same read, same catch→false, same
-// downstream self-stop. It ONLY additionally records what the keychain did into task_trace
-// (INSTRUMENT-001). On a LOCKED phone the getItemAsync below throws (SecureStore default is
-// WHEN_UNLOCKED) and we still return false, exactly as before. We are OBSERVING build 8's bug,
-// NOT fixing it — do not add a keychainAccessible option here.
-async function readClockFlagTraced(traceId: number | null): Promise<boolean> {
-  try {
-    const on = (await SecureStore.getItemAsync(CLOCK_FLAG_KEY)) === '1';
-    await traceKeychainOk(traceId, on);
-    return on;
-  } catch (e) {
-    await traceKeychainThrew(traceId, e instanceof Error ? e.message : String(e));
-    return false; // fail-safe: unknown clock state ⇒ treat as NOT clocked in ⇒ capture nothing
+
+// ★★ THE ETHICS SEPARATION (PRESENCE-FIX-001) — the heart of this change.
+// Build 8/9 collapsed THREE distinct states into one boolean, and then took the most
+// destructive action on all of them:
+//     "keychain unreadable"  ─┐
+//                             ├─→ false ─→ tear the task down  ← THE BUG
+//     "flag says clocked out"─┘
+// Those are not the same fact. "I could not read the clock" is not "the worker is off the
+// clock". Collapsing them meant a LOCKED PHONE looked identical to a CLOCK-OUT, so a locked
+// screen permanently killed capture for a clocked-IN crew member.
+//
+// The three states are now explicit and handled differently at the call site:
+//   'clocked_in'  → capture (the flag positively says we are on the clock)
+//   'clocked_out' → TEAR DOWN + capture nothing (an explicit, trustworthy NO)
+//   'unavailable' → capture nothing THIS CYCLE, but do NOT tear down (retry next cycle)
+//
+// ★ THE INVARIANT IS STRENGTHENED, NOT WEAKENED. 'unavailable' still captures NOTHING — it
+// is strictly as private as before. The ONLY behavior change is that we no longer destroy the
+// OS task on an inconclusive read. Capture still requires a POSITIVE 'clocked_in'; absence,
+// error, and clock-out all yield zero observations.
+export type ClockFlagState = 'clocked_in' | 'clocked_out' | 'unavailable';
+
+async function readClockFlagTraced(traceId: number | null): Promise<ClockFlagState> {
+  const r = await readSecure(CLOCK_FLAG_KEY);
+  if (r.status === 'unavailable') {
+    // Keychain could not be read (classically: device locked). INCONCLUSIVE — not a "no".
+    await traceKeychainThrew(traceId, r.reason);
+    return 'unavailable';
   }
+  const on = r.value === '1';
+  await traceKeychainOk(traceId, on);
+  return on ? 'clocked_in' : 'clocked_out';
 }
 
 function toAccuracy(mode: AccuracyMode): Location.LocationAccuracy {
@@ -95,14 +119,30 @@ TaskManager.defineTask(BG_TASK, async ({ data, error }) => {
     await traceBranch(traceId, 'error: ' + ((error as { message?: string } | null)?.message ?? String(error)));
     return;
   }
-  // ★ CLOCK-GATE self-check (belt): not clocked in ⇒ stop the task and capture NOTHING.
-  // BUILD-8 BEHAVIOR UNCHANGED — readClockFlagTraced returns false on a keychain throw and the task
-  // self-stops exactly as before; the read is only OBSERVED (keychain_ok / clocked_in recorded).
-  if (!(await readClockFlagTraced(traceId))) {
+  // ★★ CLOCK-GATE self-check (belt) — THREE states, three different actions. See the
+  // ETHICS SEPARATION note above readClockFlagTraced(). Capture requires a POSITIVE
+  // 'clocked_in'; every other state captures NOTHING.
+  const clock = await readClockFlagTraced(traceId);
+
+  if (clock === 'clocked_out') {
+    // An explicit, trustworthy NO. Clock-out must hard-stop capture at the source, so we
+    // tear the OS task down exactly as before. This is the branch that keeps
+    // "clocked-out = no capture, ever" absolute.
     await traceBranch(traceId, 'stopped_not_clocked_in');
     await stopBackgroundTracking().catch(() => {});
     return;
   }
+
+  if (clock === 'unavailable') {
+    // INCONCLUSIVE (locked keychain). Capture NOTHING this cycle — we will not record a
+    // location we cannot prove we are entitled to record. But do NOT tear the task down:
+    // an unreadable keychain is not consent withdrawal, and destroying the task here is
+    // precisely what made screen-off tracking die. The task stays armed and re-checks on
+    // the next fix; once the device is unlocked the read resolves and capture resumes.
+    await traceBranch(traceId, 'skipped_clock_unreadable');
+    return;
+  }
+  // clock === 'clocked_in' — positively on the clock. Proceed to capture.
   const locs = (data as { locations?: Location.LocationObject[] } | undefined)?.locations ?? [];
   for (const pos of locs) {
     const fix: Fix = {

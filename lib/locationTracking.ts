@@ -8,7 +8,11 @@
 import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
 
-import { enqueueObservation, processObservationQueue } from './observationQueue';
+import {
+  enqueueObservation,
+  processObservationQueue,
+  resetTransientFailures,
+} from './observationQueue';
 import { observationStore } from './observationStore';
 import { uploadObservationBatch } from './observationUpload';
 import { refreshPolicy, type AccuracyMode, type CapturePolicy } from './policy';
@@ -53,13 +57,57 @@ export async function getOneShotFix(): Promise<Fix | null> {
   }
 }
 
+// ── drain re-entrancy guard ──────────────────────────────────────────────────
+// There are now FOUR drain triggers (capture, foreground, reconnect, and the background
+// task) and they overlap in the real world — a reconnect while a capture-driven drain is
+// already in flight was previously able to start a SECOND concurrent pass over the same
+// rows. Both passes would flip the same items to 'uploading', double-POST them, and race
+// each other's attempts++ writes. The server is idempotent on client_key so no duplicate
+// data landed, but the attempt counters were corrupted, which is exactly how points got
+// pushed over maxAttempts and stranded.
+//
+// Contract: only ONE drain runs at a time. A request arriving mid-drain sets a flag and is
+// serviced by one more pass when the current one finishes, so a reconnect that lands during
+// a drain is never simply dropped. Bounded so a high-frequency capture stream cannot spin.
+let draining = false;
+let drainRequestedAgain = false;
+const MAX_CHAINED_DRAINS = 3;
+
 /** Best-effort queue drain. Safe to call often (on capture, reconnect, foreground). */
 export async function drainObservations(): Promise<void> {
+  if (draining) {
+    drainRequestedAgain = true; // coalesce — serviced by the in-flight drain
+    return;
+  }
+  draining = true;
   try {
-    await processObservationQueue(observationStore, uploadObservationBatch);
+    let passes = 0;
+    do {
+      drainRequestedAgain = false;
+      await processObservationQueue(observationStore, uploadObservationBatch);
+      passes++;
+    } while (drainRequestedAgain && passes < MAX_CHAINED_DRAINS);
   } catch {
     /* best-effort */
+  } finally {
+    draining = false;
   }
+}
+
+/**
+ * Re-arm transiently-failed points, then drain. This is the RECONNECT / FOREGROUND entry
+ * point — the moment when the thing that was broken (no signal, locked keychain, lapsed
+ * session) has plausibly just been fixed.
+ *
+ * Terminal server rejections are NOT resurrected — see resetTransientFailures().
+ */
+export async function resetAndDrainObservations(): Promise<void> {
+  try {
+    await resetTransientFailures(observationStore);
+  } catch {
+    /* best-effort — a failed reset must never block the drain */
+  }
+  await drainObservations();
 }
 
 /** Enqueue one observation (clock-gating is the caller's job) + best-effort drain. */

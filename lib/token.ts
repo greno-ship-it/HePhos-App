@@ -1,24 +1,50 @@
-import * as SecureStore from 'expo-secure-store';
+import { deleteSecure, readSecure, writeSecure } from './secureStoreAccess';
 
-const ACCESS_KEY  = 'arbor_access_token';
-const REFRESH_KEY = 'arbor_refresh_token';
+export const ACCESS_KEY  = 'arbor_access_token';
+export const REFRESH_KEY = 'arbor_refresh_token';
 
+/**
+ * ★ The keychain could not be read (classically: device locked). This is NOT an auth failure.
+ * It is a TRANSIENT, RETRYABLE condition and must never clear tokens, never emit an auth
+ * failure, and never bounce the user to login. The upload path catches it and DEFERS the
+ * batch (points stay queued and retryable) instead of burning an attempt as a hard failure.
+ *
+ * Deliberately NOT a subclass of AuthError — code that catches AuthError to mean "the session
+ * is bad" must not swallow this.
+ */
+export class TokenUnavailableError extends Error {
+  constructor(reason: string) {
+    super(`Token store unavailable: ${reason}`);
+    this.name = 'TokenUnavailableError';
+  }
+}
+
+// Written under AFTER_FIRST_UNLOCK so the background upload path can authenticate on a
+// locked phone. Pre-existing WHEN_UNLOCKED items are re-written by lib/secureStoreMigration.ts.
 export async function saveArborTokens(access: string, refresh: string): Promise<void> {
-  await SecureStore.setItemAsync(ACCESS_KEY, access);
-  await SecureStore.setItemAsync(REFRESH_KEY, refresh);
+  await writeSecure(ACCESS_KEY, access);
+  await writeSecure(REFRESH_KEY, refresh);
 }
 
+/** Returns the token, or null if genuinely ABSENT.
+ *  Throws TokenUnavailableError if the store could not be read at all — callers MUST treat
+ *  that as "try again later", never as "not authenticated". */
 export async function loadArborAccessToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(ACCESS_KEY);
+  const r = await readSecure(ACCESS_KEY);
+  if (r.status === 'unavailable') throw new TokenUnavailableError(r.reason);
+  return r.value;
 }
 
+/** Same contract as loadArborAccessToken(). */
 export async function loadArborRefreshToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(REFRESH_KEY);
+  const r = await readSecure(REFRESH_KEY);
+  if (r.status === 'unavailable') throw new TokenUnavailableError(r.reason);
+  return r.value;
 }
 
 export async function clearArborTokens(): Promise<void> {
-  await SecureStore.deleteItemAsync(ACCESS_KEY);
-  await SecureStore.deleteItemAsync(REFRESH_KEY);
+  await deleteSecure(ACCESS_KEY);
+  await deleteSecure(REFRESH_KEY);
 }
 
 export interface ArborClaims {

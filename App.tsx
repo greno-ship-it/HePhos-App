@@ -7,13 +7,17 @@ import './lib/backgroundLocation';
 import { attemptRefresh } from './lib/api';
 import { onAuthFailure } from './lib/authEvents';
 import * as captureController from './lib/captureController';
+import { startConnectivityDrain, stopConnectivityDrain } from './lib/connectivity';
+import { resetAndDrainObservations } from './lib/locationTracking';
 import { refreshPolicy } from './lib/policy';
+import { migrateSecureStoreAccessibility } from './lib/secureStoreMigration';
 import { fontMap } from './lib/theme/fonts';
 import {
   clearArborTokens,
   isTokenExpired,
   loadArborAccessToken,
   loadArborRefreshToken,
+  TokenUnavailableError,
 } from './lib/token';
 import { AppShell } from './screens/AppShell';
 import { LoginScreen } from './screens/LoginScreen';
@@ -46,27 +50,44 @@ export default function App() {
 
   useEffect(() => {
     async function boot() {
-      const access = await loadArborAccessToken();
+      try {
+        const access = await loadArborAccessToken();
 
-      if (access && !isTokenExpired(access)) {
-        setScreen('app');
-        return;
-      }
-
-      // Access token absent or expired — try silent refresh if we have a refresh token.
-      const refresh = await loadArborRefreshToken();
-      if (refresh) {
-        try {
-          await attemptRefresh();
+        if (access && !isTokenExpired(access)) {
           setScreen('app');
           return;
-        } catch {
-          // Refresh failed (expired or rejected) — fall through to login.
         }
-      }
 
-      await clearArborTokens();
-      setScreen('login');
+        // Access token absent or expired — try silent refresh if we have a refresh token.
+        const refresh = await loadArborRefreshToken();
+        if (refresh) {
+          try {
+            await attemptRefresh();
+            setScreen('app');
+            return;
+          } catch (e) {
+            // ★ A locked keychain is NOT a rejected session — rethrow so the outer handler
+            // routes to login WITHOUT destroying tokens. Only genuine refresh failures
+            // (expired / revoked) fall through to the clear below.
+            if (e instanceof TokenUnavailableError) throw e;
+          }
+        }
+
+        await clearArborTokens();
+        setScreen('login');
+      } catch (e) {
+        if (e instanceof TokenUnavailableError) {
+          // ★ Could not read the token store at all (device locked at launch). We must NOT
+          // clear tokens on an inconclusive read — that would sign out a valid session. Show
+          // login; the stored tokens survive, and the migration + drain still run on
+          // foreground so any queued observations are not lost.
+          console.warn('[boot] token store unavailable — preserving tokens', e);
+          setScreen('login');
+          return;
+        }
+        await clearArborTokens();
+        setScreen('login');
+      }
     }
     boot();
   }, []);
@@ -83,17 +104,45 @@ export default function App() {
     });
   }, []);
 
+  // ★ Keychain accessibility migration (PRESENCE-FIX-001). MUST run foregrounded/unlocked —
+  // every step needs keychain WRITE access. iOS fixes accessibility at write time, so without
+  // this an already-installed app keeps its old WHEN_UNLOCKED items and the whole fix is inert.
+  // Idempotent and crash-safe per key; deferred keys simply retry on the next foreground.
+  useEffect(() => {
+    if (screen !== 'app') return;
+    void migrateSecureStoreAccessibility().then((r) => {
+      if (r.migrated.length || r.recovered.length || r.deferred.length) {
+        console.log('[secureStoreMigration]', JSON.stringify(r));
+      }
+    });
+  }, [screen]);
+
+  // ★ Drain-on-reconnect (PRESENCE-FIX-001). The queue previously drained ONLY as a side
+  // effect of a new capture, so a backlog could never flush on its own. Subscribed for the
+  // whole authenticated lifetime of the app.
+  useEffect(() => {
+    if (screen !== 'app') return;
+    startConnectivityDrain();
+    return () => stopConnectivityDrain();
+  }, [screen]);
+
   // Warm the tracking-policy cache when authenticated + refresh on each foreground.
   // Best-effort: refreshPolicy() is fail-safe (falls back to the conservative default),
   // so a failed fetch never blocks the app and never escalates capture capability.
   useEffect(() => {
     if (screen !== 'app') return;
     void refreshPolicy();
+    // Foreground is also the moment the keychain is definitely readable again, so flush any
+    // backlog that failed while locked/offline.
+    void resetAndDrainObservations();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         void refreshPolicy();
         // Re-arm capture if we should be tracking but the OS dropped the task while backgrounded.
         void captureController.ensureArmed();
+        // ★ Belt-and-suspenders drain: foreground is a reliable "we are online and unlocked"
+        // signal even if the NetInfo edge was missed while suspended.
+        void resetAndDrainObservations();
       }
     });
     return () => sub.remove();
