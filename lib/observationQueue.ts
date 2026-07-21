@@ -9,23 +9,23 @@
 // Clock-gating (B4-1) is enforced by the CALLER — nothing is enqueued while the
 // user is clocked out. The server also rejects off-clock observations as a backstop.
 
-export type ObservationStatus = 'pending' | 'uploading' | 'done' | 'failed';
+// ★ Failure taxonomy, backoff and the reset RULE now live in lib/syncQueue.ts so the punch
+// queue shares them rather than duplicating (no-duplication doctrine). Re-exported here so
+// every existing import site keeps working unchanged.
+import {
+  classifyUploadError,
+  selectResettable,
+  type FailureKind,
+  type QueueStatus,
+} from './syncQueue';
 
-/**
- * WHY a failure happened — the difference between "we could not reach/authenticate" and
- * "the server looked at this and said no".
- *
- *  'transient' — network down, keychain locked, session lapsed, 5xx, timeout, no ack.
- *                The observation is still VALID; we simply could not deliver it.
- *                Eligible for resetTransientFailures() when connectivity returns.
- *  'terminal'  — the server explicitly rejected the request (4xx). Retrying cannot help,
- *                and resurrecting it would be arguing with the server. NEVER reset.
- *
- * Note the server's per-key dispositions (inserted / duplicates / rejected_off_clock) are a
- * separate, already-terminal path: those items are marked 'done' and never retried at all.
- * rejected_off_clock in particular is the server enforcing the clock-gate — it stays dead.
- */
-export type FailureKind = 'transient' | 'terminal';
+export { classifyUploadError, nextBackoffMs, UploadError } from './syncQueue';
+export type { FailureKind } from './syncQueue';
+
+/** Server's per-key dispositions (inserted / duplicates / rejected_off_clock) are a separate,
+ *  already-terminal path: those items are marked 'done' and never retried at all.
+ *  rejected_off_clock in particular is the server enforcing the clock-gate — it stays dead. */
+export type ObservationStatus = QueueStatus;
 
 export interface ObservationItem {
   client_key: string;              // uuid → server idempotency_key
@@ -38,24 +38,6 @@ export interface ObservationItem {
   attempts: number;
   last_error?: string;
   failure_kind?: FailureKind;      // set whenever status === 'failed'
-}
-
-/** Thrown by the upload driver so the queue can classify without sniffing message strings. */
-export class UploadError extends Error {
-  readonly kind: FailureKind;
-  readonly status?: number;
-  constructor(message: string, kind: FailureKind, status?: number) {
-    super(message);
-    this.name = 'UploadError';
-    this.kind = kind;
-    this.status = status;
-  }
-}
-
-/** Classify anything the upload driver threw. Defaults to 'transient' — the SAFE direction:
- *  a misclassified transient is retried (harmless), a misclassified terminal is data loss. */
-export function classifyUploadError(e: unknown): FailureKind {
-  return e instanceof UploadError ? e.kind : 'transient';
 }
 
 export interface ObservationStorage {
@@ -77,12 +59,6 @@ export type UploadBatchFn = (items: ObservationItem[]) => Promise<BatchResult>;
 
 export interface ProcessOptions { maxAttempts?: number }
 export interface ProcessResult { uploaded: number; failed: number; skipped: number }
-
-/** Exponential backoff (ms) for a given attempt count, capped. */
-export function nextBackoffMs(attempts: number, baseMs = 1000, capMs = 60_000): number {
-  const n = Math.max(0, attempts - 1);
-  return Math.min(capMs, baseMs * 2 ** n);
-}
 
 /** Items still needing the network (drives a pending badge). */
 export function pendingCount(items: ObservationItem[]): number {
@@ -188,10 +164,7 @@ export async function processObservationQueue(
  * Call on reconnect / on a successful auth. Returns how many were re-armed.
  */
 export async function resetTransientFailures(storage: ObservationStorage): Promise<number> {
-  const items = await storage.all();
-  const stuck = items.filter(
-    (i) => i.status === 'failed' && i.failure_kind !== 'terminal' && i.attempts > 0,
-  );
+  const stuck = selectResettable(await storage.all()); // shared rule — see lib/syncQueue.ts
   for (const it of stuck) {
     await storage.upsert({ ...it, status: 'pending', attempts: 0, last_error: undefined });
   }

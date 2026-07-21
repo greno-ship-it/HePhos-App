@@ -19,6 +19,7 @@
 // legible and on-language.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import * as Crypto from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AuthError, authedFetch } from '../lib/api';
@@ -26,15 +27,55 @@ import { ConcreteCard } from '../lib/theme/primitives/ConcreteCard';
 import { GunmetalButton } from '../lib/theme/primitives/GunmetalButton';
 import { concrete, fontFamily, gold } from '../lib/theme/tokens';
 import { deviceTimeZone } from '../lib/deviceTz';
-import { type StartMode } from '../lib/backgroundLocation';
+import { stopClockGatedCapture, type StartMode } from '../lib/backgroundLocation';
 import * as captureController from '../lib/captureController';
-import { captureObservation, getOneShotFix } from '../lib/locationTracking';
+import { captureObservation, getOneShotFix, type Fix } from '../lib/locationTracking';
+import { drainPunches } from '../lib/punchDrain';
+import { enqueuePunch, LOCAL_ID_PREFIX } from '../lib/punchQueue';
+import {
+  clearLocalShift,
+  getLocalShift,
+  punchStore,
+  setLocalShift,
+} from '../lib/punchStore';
+import { kindForStatus } from '../lib/syncQueue';
 import { traceLifecycle } from '../lib/taskTrace';
 
 interface ActiveEntry {
-  id: string;
-  clock_in: string;          // ISO 8601
+  id: string;                 // server entry id, OR a `local:` id for a shift opened offline
+  clock_in: string;           // ISO 8601
   project_id?: string | null; // null = clocked in as travel (no job)
+}
+
+// ★ The exit/entry GPS fix must never be able to BLOCK the punch. getCurrentPositionAsync can
+// hang indefinitely with no signal, and clock-out must stop tracking promptly no matter what.
+// Bounded so a dead GPS costs us the fix, never the punch.
+async function boundedFix(ms = 4000): Promise<Fix | null> {
+  return Promise.race([
+    getOneShotFix().catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+  ]);
+}
+
+/**
+ * ★★ HARD STOP — the single most important function in this file.
+ * Ends tracking locally and unconditionally. Belt AND suspenders: setClockState(false) is the
+ * controller path (it also sets desiredClockedIn=false so ensureArmed() can never re-arm), and
+ * stopClockGatedCapture() is a direct second call in case the controller path throws.
+ * Nothing here touches the network. Nothing here can be skipped by a failed request.
+ */
+async function hardStopTracking(): Promise<void> {
+  try {
+    await captureController.setClockState(false, 'clock_out');
+  } catch {
+    /* fall through to the direct stop below */
+  }
+  try {
+    await stopClockGatedCapture();
+  } catch {
+    /* the persisted flag is cleared first inside stopBackgroundTracking, so the task is
+       already inert even if stopLocationUpdatesAsync itself failed */
+  }
 }
 
 type PunchState = 'loading' | 'clocked_out' | 'clocked_in' | 'offline' | 'error';
@@ -65,38 +106,94 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
   // ★ Capture mode is READ from the app-level controller, never owned here. Seed from its current
   // value (persists across mounts) and re-render on changes via subscribe (below).
   const [captureMode, setCaptureModeState] = useState<StartMode | null>(captureController.getCaptureMode());
+  // ★ Punch recorded locally but not yet accepted by the server. Tracking is already correct;
+  // this is purely an honesty indicator about the PAY record.
+  const [syncPending, setSyncPending] = useState(false);
+  const [offline, setOffline] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
+      // ★ STEP 1 — LOCAL FIRST. The local shift record is the authoritative answer to "am I on
+      // the clock", and it is available with no network. This is what makes the switch operable
+      // offline; previously this question could only be answered by the server, so a dead zone
+      // left the worker with no buttons at all.
+      const local = await getLocalShift();
+      if (cancelled) return;
+      if (local) {
+        setActive({ id: local.local_entry_id, clock_in: local.clock_in, project_id: local.project_id });
+        setState('clocked_in');
+        setSyncPending(local.pending);
+      } else {
+        setState('clocked_out');
+      }
+
+      // ★ STEP 2 — reconcile against the server, which is authoritative for TIME/PAY only.
       try {
         const res = await authedFetch(`/time-entries/active?employee_id=${employeeId}`);
         if (cancelled) return;
-        if (!res.ok) {
-          setState('clocked_out');
-          void captureController.setClockState(false, 'punch_load'); // reconcile: stop any stale task
-          return;
-        }
+        if (!res.ok) return; // keep local truth; a bad response is not a clock decision
+
         const { active_entry } = (await res.json()) as { active_entry: ActiveEntry | null };
         if (cancelled) return;
+        setOffline(false);
+
         if (active_entry) {
-          setActive(active_entry);
-          setState('clocked_in');
-          void captureController.setClockState(true, 'punch_load'); // app-load: arm if clocked in
+          // Server thinks a shift is open. Adopt it ONLY if we have not locally ended it —
+          // a queued clock-out means the user already pressed the switch and the server just
+          // has not heard yet. Re-adopting would resurrect a shift the worker ended.
+          const queued = await punchStore.all();
+          const closing = queued.some(
+            (p) =>
+              p.kind === 'clock_out' &&
+              p.status !== 'done' &&
+              (p.local_entry_id === active_entry.id || p.server_entry_id === active_entry.id),
+          );
+          if (cancelled) return;
+          if (closing) {
+            void traceLifecycle('load_reconcile', 'server_active_but_clockout_queued');
+            return; // stay clocked out locally; the queued punch will close it
+          }
+          if (!local) {
+            // Genuinely clocked in (e.g. punched on another device / fresh install). Adopt.
+            await setLocalShift({
+              local_entry_id: active_entry.id,
+              server_entry_id: active_entry.id,
+              clock_in: active_entry.clock_in,
+              project_id: active_entry.project_id ?? null,
+              pending: false,
+            });
+            setActive(active_entry);
+            setState('clocked_in');
+            setSyncPending(false);
+          }
+          void captureController.setClockState(true, 'punch_load');
         } else {
+          // Server says no open shift.
+          if (local?.pending) {
+            // Our opening clock-in simply has not synced yet — NOT a clock-out. Keep tracking.
+            void traceLifecycle('load_reconcile', 'local_pending_clockin_unsynced');
+            void captureController.ensureArmed();
+            return;
+          }
+          // Local agrees, or the shift was closed elsewhere → reconcile to clocked out.
+          await clearLocalShift();
+          setActive(null);
           setState('clocked_out');
-          void captureController.setClockState(false, 'punch_load'); // app-load reconciliation (clock-gate)
+          setSyncPending(false);
+          void captureController.setClockState(false, 'punch_load');
         }
       } catch (e) {
         if (cancelled) return;
-        // Network failure → the clock is simply unavailable offline (honest state).
-        setState(e instanceof AuthError ? 'error' : 'offline');
-        // ★ app-load reconciliation — UNKNOWN clock state ≠ clocked out. On a transient network
-        // failure we must NOT stop capture (that would kill a clocked-in crew member's tracking in
-        // a dead-signal area — the bug class we just fixed). ensureArmed() only re-arms if
-        // desired-state is already clocked-in, and no-ops when clocked out — so it never leaks
-        // tracking on a clocked-out user and never kills a clocked-in one on a guess.
+        if (e instanceof AuthError) {
+          setState('error');
+          return;
+        }
+        // ★ Offline. NOT a clock decision — we keep whatever the local record said above.
+        // ensureArmed() only re-arms when desired-state is already clocked-in, so it never
+        // leaks tracking for a clocked-out user and never kills a clocked-in one on a guess.
+        setOffline(true);
         void traceLifecycle('load_indeterminate', 'ensure_armed');
         void captureController.ensureArmed();
       }
@@ -130,17 +227,28 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
     });
   }, []);
 
+  // ══ CHANGE B — clock-IN: server first, local start + queue on a DELIVERY failure ══
+  //
+  // ★ THE ASYMMETRY IS DELIBERATE. Clock-in stays FAIL-CLOSED against a server REFUSAL (a 4xx
+  // means a business rule said no — e.g. already clocked in — and starting tracking anyway
+  // would be capturing without authority). But a DELIVERY failure (offline, 5xx, lapsed
+  // session) is not a refusal, and must not stop a worker starting their shift. In that case
+  // we start locally and queue the punch.
+  //
+  // Failing clock-in lands on the safe side (no tracking); failing clock-OUT lands on the
+  // unsafe side (tracking continues) — which is exactly why the two are handled differently.
   async function handleClockIn(asTravel = false) {
     setBusy(true);
     setActionError('');
+    const tz = deviceTimeZone();
+    // Travel punch = deliberately project-less (clocked-in ≠ on-a-job). Otherwise
+    // attribute to today's scheduled job (or none, when there is no schedule).
+    const useProjectId = asTravel ? null : projectId;
+    // One-shot GPS at punch (foreground). Bounded so no-signal GPS can't wedge the punch.
+    const fix = await boundedFix();
+    const occurredAt = new Date().toISOString();
+
     try {
-      const tz = deviceTimeZone();
-      // Travel punch = deliberately project-less (clocked-in ≠ on-a-job). Otherwise
-      // attribute to today's scheduled job (or none, when there is no schedule).
-      const useProjectId = asTravel ? null : projectId;
-      // One-shot GPS at punch (foreground). Included in the punch AND captured as an
-      // observation. Taken BEFORE the write so its captured_at is inside the clock window.
-      const fix = await getOneShotFix();
       const res = await authedFetch('/time-entries/clock-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -152,50 +260,140 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
           ...(fix ? { gps_clock_in_lat: fix.lat, gps_clock_in_lng: fix.lng } : {}),
         }),
       });
-      if (!res.ok) {
+
+      if (res.ok) {
+        // ── ONLINE HAPPY PATH — byte-for-byte the same outcome as before this change ──
+        const entry = (await res.json()) as ActiveEntry;
+        setActive(entry);
+        setState('clocked_in');
+        setSyncPending(false);
+        await setLocalShift({
+          local_entry_id: entry.id,
+          server_entry_id: entry.id,
+          clock_in: entry.clock_in,
+          project_id: entry.project_id ?? null,
+          pending: false,
+        });
+        void captureController.setClockState(true, 'clock_in'); // arm capture on a fresh punch
+        if (fix) void captureObservation(fix, { event: 'clock_in' });
+        return;
+      }
+
+      if (kindForStatus(res.status) === 'terminal') {
+        // The server REFUSED (4xx). Honour it — do not start tracking.
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         setActionError(String(body.detail ?? `Clock-in failed (${res.status})`));
         return;
       }
-      setActive((await res.json()) as ActiveEntry);
-      setState('clocked_in');
-      void captureController.setClockState(true, 'clock_in'); // arm capture on a fresh punch
-      if (fix) void captureObservation(fix, { event: 'clock_in' });
+      // 5xx / 401 / 408 / 429 — a delivery problem. Fall through to the local path.
     } catch (e) {
-      setActionError(
-        e instanceof AuthError ? 'Session expired — sign out and back in.'
-        : 'Offline — can’t clock in right now.',
-      );
+      if (e instanceof AuthError) {
+        setActionError('Session expired — sign out and back in.');
+        setBusy(false);
+        return;
+      }
+      // Offline — fall through to the local path.
+    }
+
+    // ── LOCAL CLOCK-IN: the press is authoritative, the record syncs later ──
+    try {
+      const localId = LOCAL_ID_PREFIX + Crypto.randomUUID();
+      await setLocalShift({
+        local_entry_id: localId,
+        server_entry_id: null,
+        clock_in: occurredAt,
+        project_id: useProjectId ?? null,
+        pending: true,
+      });
+      await enqueuePunch(punchStore, {
+        client_key: Crypto.randomUUID(),
+        kind: 'clock_in',
+        occurred_at: occurredAt,
+        local_entry_id: localId,
+        project_id: useProjectId ?? null,
+        tz,
+        lat: fix?.lat ?? null,
+        lng: fix?.lng ?? null,
+      });
+      setActive({ id: localId, clock_in: occurredAt, project_id: useProjectId ?? null });
+      setState('clocked_in');
+      setSyncPending(true);
+      void captureController.setClockState(true, 'clock_in'); // tracking starts NOW
+      if (fix) void captureObservation(fix, { event: 'clock_in' });
+      setActionError('Clocked in — will sync when back online.');
+      void drainPunches();
+    } catch {
+      setActionError('Could not start the shift. Try again.');
     } finally {
       setBusy(false);
     }
   }
 
+  // ══ CHANGE A — clock-OUT: LOCAL STOP FIRST, unconditionally, before any network ══
   async function handleClockOut() {
-    if (!active) return;
+    const entry = active;
+    if (!entry) return;
     setBusy(true);
     setActionError('');
+
+    // Exit fix taken while STILL on-clock, so the observation is inside the clock window
+    // exactly as before. Bounded — a hanging GPS can never delay the stop below.
+    const fix = await boundedFix();
+    if (fix) void captureObservation(fix, { event: 'clock_out' });
+
+    // ════════════════════════════════════════════════════════════════════════════════
+    // ★★ THE STOP. Unconditional, before any network call, outside the try/catch of the
+    // request. Tracking ends the instant the button is pressed. Nothing below this line
+    // can leave tracking running — a failed, refused, or offline punch cannot skip it.
+    // ════════════════════════════════════════════════════════════════════════════════
+    await hardStopTracking();
+    await clearLocalShift();
+    setActive(null);
+    setState('clocked_out');
+    void traceLifecycle('clock_out_local_stop', entry.id);
+
+    // ── Now record the punch. Delivery failure changes the PAY record's timing, never
+    //    the tracking state, which is already off. ──
+    const occurredAt = new Date().toISOString();
     try {
-      const fix = await getOneShotFix(); // exit fix, captured while still on-clock
-      const res = await authedFetch(`/time-entries/${active.id}/clock-out`, {
+      const res = await authedFetch(`/time-entries/${entry.id}/clock-out`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fix ? { gps_clock_out_lat: fix.lat, gps_clock_out_lng: fix.lng } : {}),
       });
-      if (!res.ok) {
+      if (res.ok) {
+        setSyncPending(false);
+        setBusy(false);
+        return; // ── ONLINE HAPPY PATH — same outcome as before ──
+      }
+      if (kindForStatus(res.status) === 'terminal') {
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-        setActionError(String(body.detail ?? `Clock-out failed (${res.status})`));
+        // Tracking is ALREADY off; this only reports that the pay record was rejected.
+        setActionError(String(body.detail ?? `Clock-out rejected (${res.status}) — tracking stopped.`));
+        setBusy(false);
         return;
       }
-      void captureController.setClockState(false, 'clock_out'); // off-clock = capture stops HARD
-      if (fix) void captureObservation(fix, { event: 'clock_out' });
-      setActive(null);
-      setState('clocked_out');
-    } catch (e) {
-      setActionError(
-        e instanceof AuthError ? 'Session expired — sign out and back in.'
-        : 'Offline — can’t clock out right now.',
-      );
+    } catch {
+      /* offline / lapsed session — queue below */
+    }
+
+    // ── Queue the punch. `entry.id` is either a real server id (clocked in online) or a
+    //    `local:` id (clocked in offline); resolveTargetEntryId() handles both, so a shift
+    //    opened AND closed offline syncs as ONE entry, not two orphans. ──
+    try {
+      await enqueuePunch(punchStore, {
+        client_key: Crypto.randomUUID(),
+        kind: 'clock_out',
+        occurred_at: occurredAt,
+        local_entry_id: entry.id,
+        lat: fix?.lat ?? null,
+        lng: fix?.lng ?? null,
+      });
+      setSyncPending(true);
+      setActionError('Clocked out — will sync when back online.');
+      void drainPunches();
+    } catch {
+      setActionError('Clocked out. The time record could not be saved — tell your supervisor.');
     } finally {
       setBusy(false);
     }
@@ -255,10 +453,20 @@ export function PunchCard({ employeeId, jobLabel, projectId }: Props) {
 
       {jobLabel ? <Text style={s.jobLabel} numberOfLines={1}>{jobLabel}</Text> : null}
 
+      {/* ★ CHANGE D — the switch is ALWAYS operable. There is no longer an offline branch
+          that renders zero buttons: the worker's ability to start or end a shift must not
+          depend on signal. Offline is surfaced as a note ABOVE the buttons, not instead of
+          them. Only a genuine auth failure (we cannot identify the worker at all) blocks. */}
+      {offline || syncPending ? (
+        <Text style={s.offlineNote}>
+          {syncPending
+            ? 'Saved on this phone — will sync when back online.'
+            : 'Offline — punches are saved here and sync later.'}
+        </Text>
+      ) : null}
+
       {state === 'loading' ? (
         <ActivityIndicator color={gold.deep} style={{ marginVertical: 18 }} />
-      ) : state === 'offline' ? (
-        <Text style={s.offlineNote}>Reconnect to clock in or out.</Text>
       ) : state === 'error' ? (
         <Text style={s.offlineNote}>Session expired — sign out and back in.</Text>
       ) : isIn && active ? (

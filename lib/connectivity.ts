@@ -19,6 +19,7 @@
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 
 import { resetAndDrainObservations } from './locationTracking';
+import { resetAndDrainPunches } from './punchDrain';
 
 let unsubscribe: (() => void) | null = null;
 // null = unknown (no usable reading yet). Kept distinct from false so the FIRST real reading
@@ -51,6 +52,9 @@ export function startConnectivityDrain(): () => void {
 
     if (cameOnline) {
       // ★ THE EDGE. Signal just came back — re-arm transient failures and flush.
+      // Punches FIRST: they are the pay/consent record, and an observation's off-clock
+      // rejection depends on the server knowing the shift boundaries.
+      void resetAndDrainPunches();
       void resetAndDrainObservations();
     }
   });

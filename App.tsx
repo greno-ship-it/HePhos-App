@@ -10,6 +10,7 @@ import * as captureController from './lib/captureController';
 import { startConnectivityDrain, stopConnectivityDrain } from './lib/connectivity';
 import { resetAndDrainObservations } from './lib/locationTracking';
 import { refreshPolicy } from './lib/policy';
+import { resetAndDrainPunches } from './lib/punchDrain';
 import { migrateSecureStoreAccessibility } from './lib/secureStoreMigration';
 import { fontMap } from './lib/theme/fonts';
 import {
@@ -133,7 +134,8 @@ export default function App() {
     if (screen !== 'app') return;
     void refreshPolicy();
     // Foreground is also the moment the keychain is definitely readable again, so flush any
-    // backlog that failed while locked/offline.
+    // backlog that failed while locked/offline. Punches first — pay/consent record.
+    void resetAndDrainPunches();
     void resetAndDrainObservations();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
@@ -142,6 +144,7 @@ export default function App() {
         void captureController.ensureArmed();
         // ★ Belt-and-suspenders drain: foreground is a reliable "we are online and unlocked"
         // signal even if the NetInfo edge was missed while suspended.
+        void resetAndDrainPunches();
         void resetAndDrainObservations();
       }
     });

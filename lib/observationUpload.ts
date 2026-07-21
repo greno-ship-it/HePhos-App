@@ -6,20 +6,8 @@ import * as Device from 'expo-device';
 
 import { authedFetch } from './api';
 import type { BatchResult, ObservationItem } from './observationQueue';
-import { UploadError } from './observationQueue';
-
-/**
- * Map an HTTP status to a failure kind.
- *  - 5xx / 408 / 429  → transient: the server is unwell or throttling; the data is fine.
- *  - other 4xx        → terminal: the server looked at this request and rejected it.
- *  - 401              → transient: a lapsed session is a delivery problem, not bad data.
- *                       (authedFetch already tried one refresh before we get here.)
- */
-function kindForStatus(status: number): 'transient' | 'terminal' {
-  if (status >= 500 || status === 408 || status === 429 || status === 401) return 'transient';
-  if (status >= 400) return 'terminal';
-  return 'transient';
-}
+// Shared taxonomy — see lib/syncQueue.ts. The punch queue uses the same mapping.
+import { kindForStatus, UploadError } from './syncQueue';
 
 // A best-effort device label for location_source.external_ref. Not a stable unique
 // id (privacy); a null ref still auto-provisions one phone_gps source per employee.
